@@ -1,0 +1,24 @@
+{
+  "name": "UtpadonIndex Field Agent",
+  "short_name": "UtpadonIndex",
+  "description": "Offline-first GPS-locked factory verification PWA for Bangladesh manufacturing clusters.",
+  "start_url": "/agent/intake",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b141a",
+  "theme_color": "#047857",
+  "icons": [
+    {
+      "src": "/icons/icon-192.svg",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.svg",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
