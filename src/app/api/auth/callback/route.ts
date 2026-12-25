@@ -1,38 +1,89 @@
 import { NextResponse, type NextRequest } from "next/server";
+import type { EmailOtpType } from "@supabase/supabase-js";
 import { getHomePathForRole, isValidRole } from "@/lib/auth";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { isSupabaseAdminConfigured, isSupabaseConfigured } from "@/lib/supabase/config";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+
+function resolvePublicOrigin(request: NextRequest): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  const isReqLocal =
+    request.nextUrl.hostname === "localhost" || request.nextUrl.hostname === "127.0.0.1";
+
+  if (configured && (isReqLocal || !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(configured))) {
+    return configured;
+  }
+
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwardedHost) {
+    const isForwardedLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(forwardedHost);
+    const forwardedProto =
+      request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+      (isForwardedLocal ? "http" : "https");
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+
+  return request.nextUrl.origin;
+}
 
 export async function GET(request: NextRequest) {
+  const origin = resolvePublicOrigin(request);
   const code = request.nextUrl.searchParams.get("code");
+  const tokenHash = request.nextUrl.searchParams.get("token_hash");
+  const type = request.nextUrl.searchParams.get("type") as EmailOtpType | null;
   const next = request.nextUrl.searchParams.get("next");
 
-  if (!isSupabaseConfigured() || !code) {
-    return NextResponse.redirect(new URL("/login?error=callback_failed", request.url));
+  if (!isSupabaseConfigured()) {
+    return NextResponse.redirect(`${origin}/login?error=callback_failed`);
   }
 
   const supabase = await createSupabaseServerClient();
-  const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+  let user = null;
 
-  if (error || !data.user) {
-    return NextResponse.redirect(new URL("/login?error=callback_failed", request.url));
+  if (tokenHash && type) {
+    const { data, error } = await supabase.auth.verifyOtp({
+      token_hash: tokenHash,
+      type,
+    });
+    if (error || !data.user) {
+      return NextResponse.redirect(`${origin}/login?error=callback_failed`);
+    }
+    user = data.user;
+  } else if (code) {
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (error || !data.user) {
+      return NextResponse.redirect(`${origin}/login?error=callback_failed`);
+    }
+    user = data.user;
+  } else {
+    return NextResponse.redirect(`${origin}/login?error=callback_failed`);
   }
 
-  if (next && next.startsWith("/")) {
-    return NextResponse.redirect(new URL(next, request.url));
+  if (next && next.startsWith("/") && !next.startsWith("//")) {
+    return NextResponse.redirect(`${origin}${next}`);
   }
 
-  const { data: profile } = await supabase
+  let { data: profile } = await supabase
     .from("profiles")
     .select("role")
-    .eq("id", data.user.id)
+    .eq("id", user.id)
     .maybeSingle();
+
+  if (!profile && isSupabaseAdminConfigured()) {
+    const admin = createSupabaseAdminClient();
+    const { data: adminProfile } = await admin
+      .from("profiles")
+      .select("role")
+      .eq("id", user.id)
+      .maybeSingle();
+    profile = adminProfile;
+  }
 
   const role = isValidRole(profile?.role)
     ? profile.role
-    : isValidRole(data.user.user_metadata?.role)
-    ? data.user.user_metadata.role
+    : isValidRole(user.user_metadata?.role)
+    ? user.user_metadata.role
     : "vendor";
 
-  return NextResponse.redirect(new URL(getHomePathForRole(role), request.url));
+  return NextResponse.redirect(`${origin}${getHomePathForRole(role)}`);
 }

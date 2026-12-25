@@ -15,6 +15,27 @@ const RegisterSchema = z.object({
   role: z.enum(["buyer", "vendor", "agent"]),
 });
 
+function resolvePublicOrigin(request: NextRequest): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  const isReqLocal =
+    request.nextUrl.hostname === "localhost" || request.nextUrl.hostname === "127.0.0.1";
+
+  if (configured && (isReqLocal || !/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(configured))) {
+    return configured;
+  }
+
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwardedHost) {
+    const isForwardedLocal = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(forwardedHost);
+    const forwardedProto =
+      request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+      (isForwardedLocal ? "http" : "https");
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+
+  return request.nextUrl.origin;
+}
+
 export async function POST(request: NextRequest) {
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
@@ -38,7 +59,7 @@ export async function POST(request: NextRequest) {
   }
 
   const dataInput = parsed.data;
-  const origin = request.nextUrl.origin;
+  const origin = resolvePublicOrigin(request);
   const emailRedirectTo = `${origin}/api/auth/callback`;
 
   const supabase = await createSupabaseServerClient();
