@@ -9,13 +9,19 @@ import { Button } from "@/components/ui/Button";
 import { ContactReveal } from "@/components/shared/ContactReveal";
 import { BrokerRiskBadge } from "@/components/shared/VerificationBadge";
 import {
-  CERTIFICATIONS,
   EXPORT_MARKETS,
-  SECTORS,
   type FactoryWithContacts,
 } from "@/types/domain";
 
-export function BuyerDiscoverClient({ initialFactories }: { initialFactories: FactoryWithContacts[] }) {
+export function BuyerDiscoverClient({
+  initialFactories,
+  sectors,
+  certifications,
+}: {
+  initialFactories: FactoryWithContacts[];
+  sectors: string[];
+  certifications: string[];
+}) {
   const [query, setQuery] = React.useState("");
   const [sector, setSector] = React.useState("");
   const [cert, setCert] = React.useState("");
@@ -84,7 +90,7 @@ export function BuyerDiscoverClient({ initialFactories }: { initialFactories: Fa
               className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">All Sectors</option>
-              {SECTORS.map((s) => (
+              {sectors.map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -95,7 +101,7 @@ export function BuyerDiscoverClient({ initialFactories }: { initialFactories: Fa
               className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">All Certifications</option>
-              {CERTIFICATIONS.map((c) => (
+              {certifications.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>

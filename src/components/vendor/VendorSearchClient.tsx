@@ -8,13 +8,20 @@ import { Button } from "@/components/ui/Button";
 import { ContactReveal } from "@/components/shared/ContactReveal";
 import { VerificationBadge } from "@/components/shared/VerificationBadge";
 import {
-  INDUSTRIAL_CLUSTERS,
-  SECTORS,
-  VENDOR_NEEDS,
   type FactoryWithContacts,
 } from "@/types/domain";
 
-export function VendorSearchClient({ initialFactories }: { initialFactories: FactoryWithContacts[] }) {
+export function VendorSearchClient({
+  initialFactories,
+  sectors,
+  clusters,
+  vendorNeeds,
+}: {
+  initialFactories: FactoryWithContacts[];
+  sectors: string[];
+  clusters: string[];
+  vendorNeeds: string[];
+}) {
   const [query, setQuery] = React.useState("");
   const [sector, setSector] = React.useState("");
   const [cluster, setCluster] = React.useState("");
@@ -87,7 +94,7 @@ export function VendorSearchClient({ initialFactories }: { initialFactories: Fac
               className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">All Sectors</option>
-              {SECTORS.map((s) => (
+              {sectors.map((s) => (
                 <option key={s}>{s}</option>
               ))}
             </select>
@@ -99,7 +106,7 @@ export function VendorSearchClient({ initialFactories }: { initialFactories: Fac
               className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">All Clusters</option>
-              {INDUSTRIAL_CLUSTERS.map((c) => (
+              {clusters.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
@@ -111,7 +118,7 @@ export function VendorSearchClient({ initialFactories }: { initialFactories: Fac
               className="min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">All Vendor Needs</option>
-              {VENDOR_NEEDS.map((n) => (
+              {vendorNeeds.map((n) => (
                 <option key={n}>{n}</option>
               ))}
             </select>

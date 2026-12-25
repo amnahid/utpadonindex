@@ -16,3 +16,11 @@ export function isSupabaseAdminConfigured(): boolean {
     Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY && process.env.SUPABASE_SERVICE_ROLE_KEY.length > 20)
   );
 }
+
+/**
+ * Demo Mode is strictly opt-in via ENABLE_DEMO_MODE="true" and only active
+ * when Supabase is not configured.
+ */
+export function isDemoModeEnabled(): boolean {
+  return !isSupabaseConfigured() && process.env.ENABLE_DEMO_MODE === "true";
+}

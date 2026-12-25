@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
   }
 
   const safeCode = parsed.data.factoryCode.replace(/[^a-zA-Z0-9_-]/g, "");
-  const storagePath = `uix-evidence-raw/${safeCode}/${parsed.data.fileType}-${Date.now()}.jpg`;
+  const storagePath = `${safeCode}/${parsed.data.fileType}-${Date.now()}.jpg`;
 
   if (isSupabaseAdminConfigured()) {
     const supabase = createSupabaseAdminClient();

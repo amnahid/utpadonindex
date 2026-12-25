@@ -2,8 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { getDemoStore } from "@/lib/demo/store";
-import { isSupabaseAdminConfigured } from "@/lib/supabase/config";
+import { isDemoModeEnabled, isSupabaseAdminConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import type { AgentPayout } from "@/types/domain";
 
 const Schema = z.discriminatedUnion("action", [
   z.object({
@@ -33,21 +34,53 @@ export async function POST(request: NextRequest) {
   if (isSupabaseAdminConfigured()) {
     const supabase = createSupabaseAdminClient();
     if (parsed.data.action === "phone_audit") {
-      await supabase
+      const { data: updated, error } = await supabase
         .from("agent_payouts")
         .update({
           phone_audit_status: parsed.data.result,
           phone_audit_notes: parsed.data.notes ?? null,
           status: parsed.data.result === "failed" ? "held" : "pending",
         })
-        .eq("id", parsed.data.payoutId);
+        .eq("id", parsed.data.payoutId)
+        .select("*, factories(factory_code, registered_name), profiles(full_name, agent_code)")
+        .maybeSingle();
+
+      if (error) {
+        return NextResponse.json({ ok: false, message: error.message }, { status: 500 });
+      }
+      if (!updated) {
+        return NextResponse.json({ ok: false, message: "Payout not found." }, { status: 404 });
+      }
+
+      const row = updated as Record<string, unknown>;
+      const f = row.factories as { factory_code?: string; registered_name?: string } | null;
+      const p = row.profiles as { full_name?: string; agent_code?: string | null } | null;
+      const payout: AgentPayout = {
+        ...(row as unknown as AgentPayout),
+        factory_code: f?.factory_code,
+        factory_name: f?.registered_name,
+        agent_name: p?.full_name,
+        agent_code: p?.agent_code ?? undefined,
+      };
+      return NextResponse.json({ ok: true, payout });
     } else {
-      await supabase
+      const { data: updatedRows, error } = await supabase
         .from("agent_payouts")
         .update({ status: "paid", paid_at: new Date().toISOString() })
-        .in("id", parsed.data.payoutIds);
+        .in("id", parsed.data.payoutIds)
+        .eq("status", "pending")
+        .neq("phone_audit_status", "pending")
+        .select("id");
+
+      if (error) {
+        return NextResponse.json({ ok: false, message: error.message }, { status: 500 });
+      }
+      return NextResponse.json({ ok: true, paidCount: (updatedRows ?? []).length });
     }
-    return NextResponse.json({ ok: true });
+  }
+
+  if (!isDemoModeEnabled()) {
+    return NextResponse.json({ ok: false, message: "Database is not configured." }, { status: 503 });
   }
 
   const store = getDemoStore();

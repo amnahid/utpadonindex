@@ -2,7 +2,7 @@ import { NextResponse, after, type NextRequest } from "next/server";
 import { parseWhatsAppRefreshReply } from "@/lib/ai/gemini";
 import { downloadWhatsAppMedia } from "@/lib/whatsapp/cloud-api";
 import { getDemoStore } from "@/lib/demo/store";
-import { isSupabaseAdminConfigured } from "@/lib/supabase/config";
+import { isDemoModeEnabled, isSupabaseAdminConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export const maxDuration = 60;
@@ -12,9 +12,11 @@ export async function GET(request: NextRequest) {
   const mode = request.nextUrl.searchParams.get("hub.mode");
   const token = request.nextUrl.searchParams.get("hub.verify_token");
   const challenge = request.nextUrl.searchParams.get("hub.challenge");
-  const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN || "utpadonindex-wa-verify-2026";
+  const expected =
+    process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ||
+    (isDemoModeEnabled() ? "utpadonindex-wa-verify-2026" : "");
 
-  if (mode === "subscribe" && token === expected && challenge) {
+  if (expected && mode === "subscribe" && token === expected && challenge) {
     return new NextResponse(challenge, { status: 200 });
   }
   return NextResponse.json({ ok: false, message: "Verification failed." }, { status: 403 });
@@ -87,7 +89,7 @@ export async function POST(request: NextRequest) {
                 .update({ last_verified_at: nowIso, next_refresh_due_at: nextDue })
                 .eq("id", contact.factory_id);
             }
-          } else {
+          } else if (isDemoModeEnabled()) {
             const store = getDemoStore();
             const contact = store.contacts.find((c) => c.phone_e164 === fromPhone);
             const factory = contact

@@ -1,9 +1,9 @@
 -- UtpadonIndex — Initial Database Schema (PostgreSQL 15+ / Supabase)
 -- Includes PostGIS geospatial locks, pgvector RFQ matching, RLS, and dual-currency billing ledger.
 
-create extension if not exists "uuid-ossp";
-create extension if not exists "postgis";
-create extension if not exists "vector";
+create extension if not exists "uuid-ossp" with schema extensions;
+create extension if not exists "postgis" with schema extensions;
+create extension if not exists "vector" with schema extensions;
 
 -- =============================================================================
 -- ENUMS
@@ -239,18 +239,48 @@ alter table public.contact_unlocks enable row level security;
 alter table public.whatsapp_refresh_logs enable row level security;
 alter table public.inspection_requests enable row level security;
 
+-- Helper functions to avoid recursive RLS lookups on public.profiles
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles
+    where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+create or replace function public.current_user_role()
+returns public.user_role
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.profiles where id = auth.uid();
+$$;
+
 -- Profiles
 create policy "Users can view own profile or admin sees all"
 on public.profiles for select
 using (
   id = auth.uid()
-  or exists (select 1 from public.profiles p where p.id = auth.uid() and p.role = 'admin')
+  or public.is_admin()
 );
 
 create policy "Users can update own profile"
 on public.profiles for update
-using (id = auth.uid())
-with check (id = auth.uid());
+using (
+  id = auth.uid()
+  or public.is_admin()
+)
+with check (
+  (id = auth.uid() and role = public.current_user_role())
+  or public.is_admin()
+);
 
 -- Factories
 create policy "Approved factories readable by buyers and vendors"

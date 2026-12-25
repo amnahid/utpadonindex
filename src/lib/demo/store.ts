@@ -1,5 +1,10 @@
 import {
+  CERTIFICATIONS,
   DEMO_ACCOUNTS,
+  ENTITY_CLASSIFICATIONS,
+  INDUSTRIAL_CLUSTERS,
+  SECTORS,
+  VENDOR_NEEDS,
   type AgentPayout,
   type ContactPurpose,
   type ContactUnlockRecord,
@@ -12,6 +17,8 @@ import {
   type InspectionRequest,
   type MaskedFactoryContact,
   type Profile,
+  type TaxonomyCategory,
+  type TaxonomyOption,
   type VerificationStatus,
   type WhatsAppRefreshLog,
 } from "@/types/domain";
@@ -39,6 +46,7 @@ export interface DemoStoreState {
   }>;
   whatsappLogs: WhatsAppRefreshLog[];
   inspections: InspectionRequest[];
+  taxonomyOptions: TaxonomyOption[];
 }
 
 function daysAgoIso(days: number): string {
@@ -808,6 +816,69 @@ function createInitialStore(): DemoStoreState {
     },
   ];
 
+  const taxonomyOptions: TaxonomyOption[] = [];
+  const pushApproved = (category: TaxonomyCategory, labels: readonly string[]) => {
+    labels.forEach((label, idx) => {
+      const isBroker =
+        category === "entity_classification" &&
+        (label.toLowerCase().includes("trading") || label.toLowerCase().includes("broker"));
+      taxonomyOptions.push({
+        id: `tax-${category}-${idx + 1}`,
+        category,
+        label,
+        description: null,
+        is_broker_risk: isBroker,
+        status: "approved",
+        proposed_by: DEMO_ACCOUNTS.admin.id,
+        proposed_by_name: DEMO_ACCOUNTS.admin.full_name,
+        proposed_by_code: "ADMIN",
+        reviewed_by: DEMO_ACCOUNTS.admin.id,
+        review_notes: null,
+        created_at: daysAgoIso(90),
+        updated_at: daysAgoIso(90),
+      });
+    });
+  };
+  pushApproved("entity_classification", ENTITY_CLASSIFICATIONS);
+  pushApproved("sector", SECTORS);
+  pushApproved("industrial_cluster", INDUSTRIAL_CLUSTERS);
+  pushApproved("certification", CERTIFICATIONS);
+  pushApproved("vendor_need", VENDOR_NEEDS);
+
+  // Seed 2 realistic pending agent proposals for Admin review
+  taxonomyOptions.unshift(
+    {
+      id: "tax-prop-1",
+      category: "sector",
+      label: "Technical Textiles & PPE",
+      description: "Observed medical gowns & flame-retardant workwear lines in Gazipur/DEPZ.",
+      is_broker_risk: false,
+      status: "pending",
+      proposed_by: DEMO_ACCOUNTS.agent.id,
+      proposed_by_name: DEMO_ACCOUNTS.agent.full_name,
+      proposed_by_code: DEMO_ACCOUNTS.agent.agent_code,
+      reviewed_by: null,
+      review_notes: null,
+      created_at: daysAgoIso(1),
+      updated_at: daysAgoIso(1),
+    },
+    {
+      id: "tax-prop-2",
+      category: "industrial_cluster",
+      label: "Mirsarai BSMSN Economic Zone",
+      description: "New BEZA industrial plants opening near Chattogram corridor.",
+      is_broker_risk: false,
+      status: "pending",
+      proposed_by: DEMO_ACCOUNTS.agent.id,
+      proposed_by_name: DEMO_ACCOUNTS.agent.full_name,
+      proposed_by_code: DEMO_ACCOUNTS.agent.agent_code,
+      reviewed_by: null,
+      review_notes: null,
+      created_at: daysAgoIso(2),
+      updated_at: daysAgoIso(2),
+    }
+  );
+
   return {
     sequence: 12,
     profiles,
@@ -820,6 +891,7 @@ function createInitialStore(): DemoStoreState {
     unlocks,
     whatsappLogs,
     inspections,
+    taxonomyOptions,
   };
 }
 

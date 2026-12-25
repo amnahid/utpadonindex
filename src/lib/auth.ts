@@ -1,5 +1,10 @@
 import { cookies } from "next/headers";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
+import {
+  isDemoModeEnabled,
+  isSupabaseAdminConfigured,
+  isSupabaseConfigured,
+} from "@/lib/supabase/config";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getDemoStore } from "@/lib/demo/store";
 import { DEMO_ACCOUNTS, type Profile, type SessionInfo, type UserRole } from "@/types/domain";
@@ -21,28 +26,54 @@ export async function getCurrentSession(): Promise<SessionInfo | null> {
       } = await supabase.auth.getUser();
       if (!user) return null;
 
-      const { data: profileData } = await supabase
+      let { data: profileData } = await supabase
         .from("profiles")
         .select("*")
         .eq("id", user.id)
-        .single();
+        .maybeSingle();
+
+      let { data: walletData } = await supabase
+        .from("credit_wallets")
+        .select("*")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if ((!profileData || !walletData) && isSupabaseAdminConfigured()) {
+        const admin = createSupabaseAdminClient();
+        if (!profileData) {
+          const { data: adminProfile } = await admin
+            .from("profiles")
+            .select("*")
+            .eq("id", user.id)
+            .maybeSingle();
+          profileData = adminProfile;
+        }
+        if (!walletData) {
+          const { data: adminWallet } = await admin
+            .from("credit_wallets")
+            .select("*")
+            .eq("user_id", user.id)
+            .maybeSingle();
+          walletData = adminWallet;
+        }
+      }
+
+      const metaRole = user.user_metadata?.role;
+      const safeRole: UserRole =
+        metaRole === "agent" || metaRole === "vendor" || metaRole === "buyer" ? metaRole : "vendor";
 
       const profile: Profile = profileData
         ? { ...(profileData as Profile), email: user.email }
         : {
             id: user.id,
-            role: "vendor",
+            role: safeRole,
             full_name: user.user_metadata?.full_name || user.email || "UtpadonIndex User",
+            company_name: user.user_metadata?.company_name || null,
+            phone: user.user_metadata?.phone || null,
             email: user.email,
             is_active: true,
             created_at: new Date().toISOString(),
           };
-
-      const { data: walletData } = await supabase
-        .from("credit_wallets")
-        .select("*")
-        .eq("user_id", user.id)
-        .maybeSingle();
 
       return {
         user: profile,
@@ -54,7 +85,9 @@ export async function getCurrentSession(): Promise<SessionInfo | null> {
     }
   }
 
-  // Demo Mode fallback via cookie
+  // Strictly opt-in Demo Mode fallback via cookie
+  if (!isDemoModeEnabled()) return null;
+
   const cookieStore = await cookies();
   const roleCookie = cookieStore.get(DEMO_ROLE_COOKIE)?.value;
   if (!isValidRole(roleCookie)) return null;

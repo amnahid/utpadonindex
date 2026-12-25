@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
 import { BrokerRiskBadge, VerificationBadge } from "@/components/shared/VerificationBadge";
 import type { FactoryWithContacts } from "@/types/domain";
-import { formatDhakaDateTime } from "@/lib/utils";
+import { formatDhakaDate } from "@/lib/utils";
 
 export function AuditQueueClient({ initialFactories }: { initialFactories: FactoryWithContacts[] }) {
   const router = useRouter();
@@ -258,7 +258,7 @@ export function AuditQueueClient({ initialFactories }: { initialFactories: Facto
                   <figcaption className="px-2.5 py-1.5 text-[11px] font-mono text-emerald-200 flex justify-between">
                     <span>{ev.evidence_type}</span>
                     <span className="opacity-75">
-                      {formatDhakaDateTime(ev.captured_at).slice(0, 12)}
+                      {formatDhakaDate(ev.captured_at)}
                     </span>
                   </figcaption>
                 </figure>

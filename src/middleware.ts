@@ -56,17 +56,27 @@ export async function middleware(request: NextRequest) {
         .eq("id", user.id)
         .maybeSingle();
 
-      const role = profile?.role ?? "vendor";
+      const role = profile?.role ?? (user.user_metadata?.role as string | undefined) ?? "vendor";
       if (!matched.allowed.includes(role)) {
-        return NextResponse.redirect(new URL("/login?error=unauthorized", request.url));
+        const loginUrl = new URL("/login", request.url);
+        loginUrl.searchParams.set("error", "unauthorized");
+        loginUrl.searchParams.set("next", pathname);
+        return NextResponse.redirect(loginUrl);
       }
     }
 
     return response;
   }
 
-  // Demo Mode cookie-based RBAC
+  // Strictly opt-in Demo Mode fallback (only when ENABLE_DEMO_MODE === "true")
+  const demoEnabled = process.env.ENABLE_DEMO_MODE === "true";
   if (matched) {
+    if (!demoEnabled) {
+      const loginUrl = new URL("/login", request.url);
+      loginUrl.searchParams.set("next", pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+
     const demoRole = request.cookies.get("uix_demo_role")?.value;
     if (!demoRole) {
       const loginUrl = new URL("/login", request.url);

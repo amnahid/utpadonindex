@@ -248,6 +248,70 @@ export interface SessionInfo {
   isDemoMode: boolean;
 }
 
+export type TaxonomyCategory =
+  | "entity_classification"
+  | "sector"
+  | "industrial_cluster"
+  | "certification"
+  | "vendor_need";
+
+export type TaxonomyStatus = "pending" | "approved" | "rejected";
+
+export interface TaxonomyOption {
+  id: string;
+  category: TaxonomyCategory;
+  label: string;
+  description: string | null;
+  is_broker_risk: boolean;
+  status: TaxonomyStatus;
+  proposed_by: string | null;
+  proposed_by_name?: string | null;
+  proposed_by_code?: string | null;
+  reviewed_by: string | null;
+  review_notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupedTaxonomies {
+  entity_classifications: TaxonomyOption[];
+  sectors: TaxonomyOption[];
+  industrial_clusters: TaxonomyOption[];
+  certifications: TaxonomyOption[];
+  vendor_needs: TaxonomyOption[];
+}
+
+export const TAXONOMY_CATEGORY_LABELS: Record<
+  TaxonomyCategory,
+  { title: string; singular: string; placeholder: string }
+> = {
+  entity_classification: {
+    title: "Entity Classifications",
+    singular: "Entity Classification",
+    placeholder: "e.g., Joint-Venture Export Factory",
+  },
+  sector: {
+    title: "Primary Manufacturing Sectors",
+    singular: "Manufacturing Sector",
+    placeholder: "e.g., Technical Textiles & PPE",
+  },
+  industrial_cluster: {
+    title: "Industrial Clusters / Zones",
+    singular: "Industrial Cluster",
+    placeholder: "e.g., Mirsarai BSMSN Economic Zone",
+  },
+  certification: {
+    title: "Compliance Certifications",
+    singular: "Certification",
+    placeholder: "e.g., HIGG FEM Verified",
+  },
+  vendor_need: {
+    title: "B2B Vendor Needs",
+    singular: "Vendor Need",
+    placeholder: "e.g., Compressed Air Audit",
+  },
+};
+
 export const SECTORS = [
   "Knitwear & RMG",
   "Woven Denim & Trousers",

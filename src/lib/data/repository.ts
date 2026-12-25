@@ -1,4 +1,4 @@
-import { isSupabaseAdminConfigured } from "@/lib/supabase/config";
+import { isDemoModeEnabled, isSupabaseAdminConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import {
   demoCheckNearby,
@@ -20,10 +20,13 @@ import type {
   CreditWallet,
   Factory,
   FactoryWithContacts,
+  GroupedTaxonomies,
   InspectionRequest,
   Profile,
   RfqMatchResult,
   RfqRequirements,
+  TaxonomyCategory,
+  TaxonomyOption,
   VerificationStatus,
   WhatsAppRefreshLog,
 } from "@/types/domain";
@@ -91,9 +94,33 @@ export async function listFactories(
         .select("*")
         .in("factory_id", factoryIds);
       for (const ev of evRows ?? []) {
+        const objectPath = String(ev.storage_path || "").replace(/^uix-evidence-raw\//, "");
+        let previewUrl: string | undefined;
+        if (objectPath) {
+          const { data: signed } = await supabase.storage
+            .from("uix-evidence-raw")
+            .createSignedUrl(objectPath, 3600);
+          previewUrl = signed?.signedUrl;
+        }
         const arr = evidenceMap.get(ev.factory_id) ?? [];
-        arr.push(ev);
+        arr.push({ ...ev, preview_url: previewUrl });
         evidenceMap.set(ev.factory_id, arr);
+      }
+    }
+
+    const submitterMap = new Map<string, { full_name: string; agent_code: string | null }>();
+    if (viewer.role === "admin") {
+      const submitterIds = Array.from(
+        new Set(factories.map((f) => f.submitted_by).filter((x): x is string => Boolean(x)))
+      );
+      if (submitterIds.length > 0) {
+        const { data: submitters } = await supabase
+          .from("profiles")
+          .select("id, full_name, agent_code")
+          .in("id", submitterIds);
+        for (const s of submitters ?? []) {
+          submitterMap.set(s.id, { full_name: s.full_name, agent_code: s.agent_code });
+        }
       }
     }
 
@@ -108,8 +135,12 @@ export async function listFactories(
           ? rawContacts
           : rawContacts.slice(0, 1);
 
+      const submitter = f.submitted_by ? submitterMap.get(f.submitted_by) : undefined;
+
       return {
         ...f,
+        submitted_by_name: submitter?.full_name ?? f.submitted_by_name,
+        submitted_by_code: submitter?.agent_code ?? f.submitted_by_code,
         contacts: scoped.map((c) => {
           const isUnlocked = viewer.role === "admin" || unlockedSet.has(c.id);
           const inCooldown =
@@ -131,6 +162,10 @@ export async function listFactories(
         evidence: evidenceMap.get(f.id),
       };
     });
+  }
+
+  if (!isDemoModeEnabled()) {
+    return [];
   }
 
   // Demo Mode
@@ -197,6 +232,9 @@ export async function checkNearbyDuplicate(lat: number, lng: number, radiusM = 5
       p_radius_m: radiusM,
     });
     if (!error && Array.isArray(data)) return data;
+  }
+  if (!isDemoModeEnabled()) {
+    return [];
   }
   return demoCheckNearby(lat, lng, radiusM);
 }
@@ -303,6 +341,10 @@ export async function createSubmittedFactory(input: SubmitFactoryInput): Promise
     }
 
     return created as Factory;
+  }
+
+  if (!isDemoModeEnabled()) {
+    throw new Error("Supabase database is not configured. Add Supabase credentials to .env.local.");
   }
 
   // Demo Mode
@@ -439,6 +481,10 @@ export async function enrichFactoryById(factoryId: string): Promise<Factory | nu
     return (updated as Factory) ?? null;
   }
 
+  if (!isDemoModeEnabled()) {
+    return null;
+  }
+
   const store = getDemoStore();
   const factory = store.factories.find((f) => f.id === factoryId);
   if (!factory) return null;
@@ -490,17 +536,29 @@ export async function auditFactoryDecision(params: {
     if (error || !updated) throw new Error(error?.message || "Audit update failed.");
 
     if (params.action === "approve" && updated.submitted_by) {
-      const phoneAuditRequired = Math.random() < 0.1;
-      await supabase.from("agent_payouts").insert({
-        agent_id: updated.submitted_by,
-        factory_id: updated.id,
-        amount_bdt: AGENT_PAYOUT_PER_VISIT_BDT,
-        status: "pending",
-        phone_audit_required: phoneAuditRequired,
-        phone_audit_status: phoneAuditRequired ? "pending" : "not_required",
-      });
+      const { data: existingPayout } = await supabase
+        .from("agent_payouts")
+        .select("id")
+        .eq("factory_id", updated.id)
+        .maybeSingle();
+
+      if (!existingPayout) {
+        const phoneAuditRequired = Math.random() < 0.1;
+        await supabase.from("agent_payouts").insert({
+          agent_id: updated.submitted_by,
+          factory_id: updated.id,
+          amount_bdt: AGENT_PAYOUT_PER_VISIT_BDT,
+          status: "pending",
+          phone_audit_required: phoneAuditRequired,
+          phone_audit_status: phoneAuditRequired ? "pending" : "not_required",
+        });
+      }
     }
     return updated as Factory;
+  }
+
+  if (!isDemoModeEnabled()) {
+    throw new Error("Supabase database is not configured.");
   }
 
   const store = getDemoStore();
@@ -563,6 +621,10 @@ export async function unlockContactAtomic(params: {
     return data;
   }
 
+  if (!isDemoModeEnabled()) {
+    return { ok: false as const, error: "SUPABASE_NOT_CONFIGURED", message: "Database is not configured." };
+  }
+
   return demoUnlockContact({
     userId: params.userId,
     contactId: params.contactId,
@@ -605,6 +667,10 @@ export async function matchFactoriesByRfq(
         })
         .filter((x): x is RfqMatchResult => x !== null);
     }
+  }
+
+  if (!isDemoModeEnabled()) {
+    return [];
   }
 
   // Hybrid SQL-style + cosine similarity ranking in Demo Mode
@@ -683,11 +749,25 @@ function buildMatchReasons(factory: FactoryWithContacts, req: RfqRequirements): 
 export async function listPayouts(agentId?: string): Promise<AgentPayout[]> {
   if (isSupabaseAdminConfigured()) {
     const supabase = createSupabaseAdminClient();
-    let q = supabase.from("agent_payouts").select("*").order("created_at", { ascending: false });
+    let q = supabase
+      .from("agent_payouts")
+      .select("*, factories(factory_code, registered_name), profiles(full_name, agent_code)")
+      .order("created_at", { ascending: false });
     if (agentId) q = q.eq("agent_id", agentId);
     const { data } = await q;
-    return (data ?? []) as AgentPayout[];
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
+      const f = row.factories as { factory_code?: string; registered_name?: string } | null;
+      const p = row.profiles as { full_name?: string; agent_code?: string | null } | null;
+      return {
+        ...(row as unknown as AgentPayout),
+        factory_code: f?.factory_code,
+        factory_name: f?.registered_name,
+        agent_name: p?.full_name,
+        agent_code: p?.agent_code ?? undefined,
+      };
+    });
   }
+  if (!isDemoModeEnabled()) return [];
   const store = getDemoStore();
   return agentId ? store.payouts.filter((p) => p.agent_id === agentId) : store.payouts;
 }
@@ -724,6 +804,7 @@ export async function listUnlockedContacts(userId: string): Promise<ContactUnloc
       };
     });
   }
+  if (!isDemoModeEnabled()) return [];
   return demoGetUnlockedContacts(userId);
 }
 
@@ -749,6 +830,19 @@ export async function getWalletAndTransactions(
         updated_at: new Date().toISOString(),
       },
       transactions: (transactions ?? []) as CreditTransaction[],
+    };
+  }
+
+  if (!isDemoModeEnabled()) {
+    return {
+      wallet: {
+        user_id: userId,
+        balance: 0,
+        subscription_tier: "free",
+        subscription_expires_at: null,
+        updated_at: new Date().toISOString(),
+      },
+      transactions: [],
     };
   }
 
@@ -789,6 +883,9 @@ export async function applyCreditTopUp(params: {
     });
     return data;
   }
+  if (!isDemoModeEnabled()) {
+    return { ok: false, message: "Database is not configured." };
+  }
   return demoCreditWallet(params);
 }
 
@@ -797,22 +894,46 @@ export async function listWhatsAppLogs(): Promise<WhatsAppRefreshLog[]> {
     const supabase = createSupabaseAdminClient();
     const { data } = await supabase
       .from("whatsapp_refresh_logs")
-      .select("*")
+      .select("*, factories(factory_code, registered_name)")
       .order("created_at", { ascending: false })
       .limit(100);
-    return (data ?? []) as WhatsAppRefreshLog[];
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
+      const f = row.factories as { factory_code?: string; registered_name?: string } | null;
+      return {
+        ...(row as unknown as WhatsAppRefreshLog),
+        factory_code: f?.factory_code,
+        factory_name: f?.registered_name,
+      };
+    });
   }
+  if (!isDemoModeEnabled()) return [];
   return getDemoStore().whatsappLogs;
 }
 
 export async function listInspections(buyerId?: string): Promise<InspectionRequest[]> {
   if (isSupabaseAdminConfigured()) {
     const supabase = createSupabaseAdminClient();
-    let q = supabase.from("inspection_requests").select("*").order("created_at", { ascending: false });
+    let q = supabase
+      .from("inspection_requests")
+      .select("*, factories(factory_code, registered_name, industrial_cluster)")
+      .order("created_at", { ascending: false });
     if (buyerId) q = q.eq("buyer_id", buyerId);
     const { data } = await q;
-    return (data ?? []) as InspectionRequest[];
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => {
+      const f = row.factories as {
+        factory_code?: string;
+        registered_name?: string;
+        industrial_cluster?: string;
+      } | null;
+      return {
+        ...(row as unknown as InspectionRequest),
+        factory_code: f?.factory_code,
+        factory_name: f?.registered_name,
+        industrial_cluster: f?.industrial_cluster,
+      };
+    });
   }
+  if (!isDemoModeEnabled()) return [];
   const store = getDemoStore();
   return buyerId ? store.inspections.filter((i) => i.buyer_id === buyerId) : store.inspections;
 }
@@ -844,6 +965,10 @@ export async function createInspectionRequest(params: {
     return data as InspectionRequest;
   }
 
+  if (!isDemoModeEnabled()) {
+    throw new Error("Supabase database is not configured.");
+  }
+
   const store = getDemoStore();
   const factory = store.factories.find((f) => f.id === params.factoryId);
   const record: InspectionRequest = {
@@ -869,32 +994,305 @@ export async function createInspectionRequest(params: {
 }
 
 export async function getPublicStats() {
-  const store = getDemoStore();
   if (isSupabaseAdminConfigured()) {
     const supabase = createSupabaseAdminClient();
-    const { count: approvedCount } = await supabase
-      .from("factories")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "approved");
-    const { count: pendingCount } = await supabase
-      .from("factories")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "pending_audit");
-    const { count: brokerCount } = await supabase
-      .from("factories")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "flagged_broker");
+    const [{ count: approvedCount }, { count: pendingCount }, { count: brokerCount }, { data: clusterRows }] =
+      await Promise.all([
+        supabase.from("factories").select("*", { count: "exact", head: true }).eq("status", "approved"),
+        supabase.from("factories").select("*", { count: "exact", head: true }).eq("status", "pending_audit"),
+        supabase.from("factories").select("*", { count: "exact", head: true }).eq("status", "flagged_broker"),
+        supabase.from("factories").select("industrial_cluster").eq("status", "approved"),
+      ]);
+    const clustersCovered = new Set(
+      (clusterRows ?? []).map((r) => r.industrial_cluster).filter(Boolean)
+    ).size;
     return {
       verifiedFactories: approvedCount ?? 0,
       pendingAudit: pendingCount ?? 0,
       brokersBlocked: brokerCount ?? 0,
-      clustersCovered: 10,
+      clustersCovered,
     };
   }
+  if (!isDemoModeEnabled()) {
+    return {
+      verifiedFactories: 0,
+      pendingAudit: 0,
+      brokersBlocked: 0,
+      clustersCovered: 0,
+    };
+  }
+  const store = getDemoStore();
   return {
     verifiedFactories: store.factories.filter((f) => f.status === "approved").length,
     pendingAudit: store.factories.filter((f) => f.status === "pending_audit").length,
     brokersBlocked: store.factories.filter((f) => f.status === "flagged_broker").length,
     clustersCovered: new Set(store.factories.map((f) => f.industrial_cluster)).size,
   };
+}
+
+// =============================================================================
+// ADMIN-GOVERNED TAXONOMIES & AGENT PROPOSALS
+// =============================================================================
+
+export async function listTaxonomyOptions(params: {
+  category?: TaxonomyCategory;
+  viewerRole: Profile["role"] | "public";
+  viewerUserId?: string | null;
+}): Promise<TaxonomyOption[]> {
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    let q = supabase
+      .from("taxonomy_options")
+      .select("*")
+      .order("status", { ascending: false })
+      .order("label", { ascending: true });
+
+    if (params.category) q = q.eq("category", params.category);
+
+    if (params.viewerRole === "admin") {
+      // Admin sees pending, approved, and rejected
+    } else if (params.viewerRole === "agent" && params.viewerUserId) {
+      q = q.or(`status.eq.approved,and(proposed_by.eq.${params.viewerUserId},status.eq.pending)`);
+    } else {
+      q = q.eq("status", "approved");
+    }
+
+    const { data, error } = await q;
+    if (error || !data) return [];
+
+    const rows = data as Array<Record<string, unknown>>;
+    const proposerIds = Array.from(
+      new Set(
+        rows
+          .map((row) => row.proposed_by)
+          .filter((id): id is string => typeof id === "string" && id.length > 0)
+      )
+    );
+
+    const proposerMap = new Map<string, { full_name: string; agent_code: string | null }>();
+    if (proposerIds.length > 0) {
+      const { data: proposers } = await supabase
+        .from("profiles")
+        .select("id, full_name, agent_code")
+        .in("id", proposerIds);
+      for (const p of (proposers ?? []) as Array<{
+        id: string;
+        full_name: string;
+        agent_code: string | null;
+      }>) {
+        proposerMap.set(p.id, { full_name: p.full_name, agent_code: p.agent_code });
+      }
+    }
+
+    return rows.map((row) => {
+      const proposerId = typeof row.proposed_by === "string" ? row.proposed_by : null;
+      const p = proposerId ? proposerMap.get(proposerId) ?? null : null;
+      return {
+        ...(row as unknown as TaxonomyOption),
+        proposed_by_name: p?.full_name ?? null,
+        proposed_by_code: p?.agent_code ?? null,
+      };
+    });
+  }
+
+  if (!isDemoModeEnabled()) return [];
+
+  const store = getDemoStore();
+  let items = store.taxonomyOptions.slice();
+  if (params.category) items = items.filter((t) => t.category === params.category);
+
+  if (params.viewerRole === "admin") {
+    // all statuses
+  } else if (params.viewerRole === "agent" && params.viewerUserId) {
+    items = items.filter(
+      (t) =>
+        t.status === "approved" ||
+        (t.status === "pending" && t.proposed_by === params.viewerUserId)
+    );
+  } else {
+    items = items.filter((t) => t.status === "approved");
+  }
+
+  return items.sort((a, b) => {
+    if (a.status === "pending" && b.status !== "pending") return -1;
+    if (b.status === "pending" && a.status !== "pending") return 1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
+export async function getGroupedTaxonomies(viewer: {
+  viewerRole: Profile["role"] | "public";
+  viewerUserId?: string | null;
+}): Promise<GroupedTaxonomies> {
+  const all = await listTaxonomyOptions(viewer);
+  return {
+    entity_classifications: all.filter((t) => t.category === "entity_classification"),
+    sectors: all.filter((t) => t.category === "sector"),
+    industrial_clusters: all.filter((t) => t.category === "industrial_cluster"),
+    certifications: all.filter((t) => t.category === "certification"),
+    vendor_needs: all.filter((t) => t.category === "vendor_need"),
+  };
+}
+
+export async function createTaxonomyOption(params: {
+  category: TaxonomyCategory;
+  label: string;
+  description?: string | null;
+  is_broker_risk?: boolean;
+  actor: Profile;
+}): Promise<
+  | { ok: true; option: TaxonomyOption }
+  | { ok: false; error: "DUPLICATE" | "NOT_CONFIGURED"; message: string }
+> {
+  const cleanLabel = params.label.trim();
+  const status = params.actor.role === "admin" ? "approved" : "pending";
+  const now = new Date().toISOString();
+
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { data: existing } = await supabase
+      .from("taxonomy_options")
+      .select("id, status")
+      .eq("category", params.category)
+      .ilike("label", cleanLabel)
+      .maybeSingle();
+
+    if (existing) {
+      return {
+        ok: false,
+        error: "DUPLICATE",
+        message: `"${cleanLabel}" already exists (${existing.status}).`,
+      };
+    }
+
+    const { data, error } = await supabase
+      .from("taxonomy_options")
+      .insert({
+        category: params.category,
+        label: cleanLabel,
+        description: params.description?.trim() || null,
+        is_broker_risk: Boolean(params.is_broker_risk),
+        status,
+        proposed_by: params.actor.id,
+        reviewed_by: status === "approved" ? params.actor.id : null,
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      return {
+        ok: false,
+        error: "DUPLICATE",
+        message: error?.message || "Could not create option.",
+      };
+    }
+
+    return {
+      ok: true,
+      option: {
+        ...(data as TaxonomyOption),
+        proposed_by_name: params.actor.full_name,
+        proposed_by_code: params.actor.agent_code ?? (params.actor.role === "admin" ? "ADMIN" : null),
+      },
+    };
+  }
+
+  if (!isDemoModeEnabled()) {
+    return {
+      ok: false,
+      error: "NOT_CONFIGURED",
+      message: "Supabase database is not configured.",
+    };
+  }
+
+  const store = getDemoStore();
+  const dup = store.taxonomyOptions.find(
+    (t) =>
+      t.category === params.category &&
+      t.label.trim().toLowerCase() === cleanLabel.toLowerCase()
+  );
+  if (dup) {
+    return {
+      ok: false,
+      error: "DUPLICATE",
+      message: `"${cleanLabel}" already exists in this category (${dup.status}).`,
+    };
+  }
+
+  const option: TaxonomyOption = {
+    id: `tax-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    category: params.category,
+    label: cleanLabel,
+    description: params.description?.trim() || null,
+    is_broker_risk: Boolean(params.is_broker_risk),
+    status,
+    proposed_by: params.actor.id,
+    proposed_by_name: params.actor.full_name,
+    proposed_by_code: params.actor.agent_code ?? (params.actor.role === "admin" ? "ADMIN" : null),
+    reviewed_by: status === "approved" ? params.actor.id : null,
+    review_notes: null,
+    created_at: now,
+    updated_at: now,
+  };
+  store.taxonomyOptions.unshift(option);
+  return { ok: true, option };
+}
+
+export async function reviewTaxonomyOption(params: {
+  id: string;
+  action: "approve" | "reject";
+  reviewNotes?: string;
+  is_broker_risk?: boolean;
+  label?: string;
+  adminId: string;
+}): Promise<TaxonomyOption | null> {
+  const nextStatus = params.action === "approve" ? "approved" : "rejected";
+  const now = new Date().toISOString();
+
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const patch: Record<string, unknown> = {
+      status: nextStatus,
+      reviewed_by: params.adminId,
+      review_notes: params.reviewNotes?.trim() || null,
+      updated_at: now,
+    };
+    if (typeof params.is_broker_risk === "boolean") patch.is_broker_risk = params.is_broker_risk;
+    if (params.label?.trim()) patch.label = params.label.trim();
+
+    const { data } = await supabase
+      .from("taxonomy_options")
+      .update(patch)
+      .eq("id", params.id)
+      .select()
+      .single();
+    return (data as TaxonomyOption) ?? null;
+  }
+
+  if (!isDemoModeEnabled()) return null;
+
+  const store = getDemoStore();
+  const item = store.taxonomyOptions.find((t) => t.id === params.id);
+  if (!item) return null;
+  item.status = nextStatus;
+  item.reviewed_by = params.adminId;
+  item.review_notes = params.reviewNotes?.trim() || null;
+  if (typeof params.is_broker_risk === "boolean") item.is_broker_risk = params.is_broker_risk;
+  if (params.label?.trim()) item.label = params.label.trim();
+  item.updated_at = now;
+  return item;
+}
+
+export async function deleteTaxonomyOption(id: string): Promise<boolean> {
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { error } = await supabase.from("taxonomy_options").delete().eq("id", id);
+    return !error;
+  }
+  if (!isDemoModeEnabled()) return false;
+  const store = getDemoStore();
+  const idx = store.taxonomyOptions.findIndex((t) => t.id === id);
+  if (idx === -1) return false;
+  store.taxonomyOptions.splice(idx, 1);
+  return true;
 }

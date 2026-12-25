@@ -19,9 +19,9 @@ export default async function VendorLayout({ children }: { children: React.React
         creditBalance={session.wallet?.balance ?? 0}
         billingHref="/vendor/billing"
         links={[
-          { href: "/vendor/search", label: "Buying Signal Search" },
-          { href: "/vendor/unlocks", label: "Unlocked Leads & CSV" },
-          { href: "/vendor/billing", label: "BDT Credits & SSLCommerz" },
+          { href: "/vendor/search", label: "Buying Signals" },
+          { href: "/vendor/unlocks", label: "Unlocked Leads" },
+          { href: "/vendor/billing", label: "Credits & Billing" },
         ]}
       />
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>

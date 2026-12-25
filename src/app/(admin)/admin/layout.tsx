@@ -17,9 +17,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         homeHref="/admin/audits"
         user={session.user}
         links={[
-          { href: "/admin/audits", label: "Split-Screen Audits" },
-          { href: "/admin/factories", label: "Master UIX Entities" },
-          { href: "/admin/payouts", label: "Payouts & 10% Phone Audit" },
+          { href: "/admin/audits", label: "Audits" },
+          { href: "/admin/factories", label: "Factories" },
+          { href: "/admin/taxonomies", label: "Taxonomies" },
+          { href: "/admin/payouts", label: "Payouts" },
         ]}
       />
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>

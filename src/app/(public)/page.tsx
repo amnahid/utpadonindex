@@ -16,10 +16,12 @@ import { BrandLogo } from "@/components/shared/CreditBadge";
 import { VerificationBadge } from "@/components/shared/VerificationBadge";
 import { getPublicStats, listFactories } from "@/lib/data/repository";
 import { DemoRoleLauncher } from "@/components/shared/DemoRoleLauncher";
+import { isDemoModeEnabled } from "@/lib/supabase/config";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
+  const demoMode = isDemoModeEnabled();
   const [stats, previewFactories] = await Promise.all([
     getPublicStats(),
     listFactories({ status: "approved" }, { userId: null, role: "public" }),
@@ -72,10 +74,36 @@ export default async function HomePage() {
               </p>
 
               <div className="mt-8">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                  Launch Interactive Demo Portal (Instant Role Access)
-                </p>
-                <DemoRoleLauncher />
+                {demoMode ? (
+                  <>
+                    <p className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+                      Launch Interactive Demo Portal (ENABLE_DEMO_MODE=true)
+                    </p>
+                    <DemoRoleLauncher />
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Link
+                      href="/register"
+                      className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-800 shadow-sm"
+                    >
+                      Create Account
+                      <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    </Link>
+                    <Link
+                      href="/login"
+                      className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-900 hover:bg-slate-50"
+                    >
+                      Sign In to Portal
+                    </Link>
+                    <Link
+                      href="/pricing"
+                      className="inline-flex items-center gap-1.5 px-3 py-3 text-sm font-semibold text-emerald-800 hover:underline"
+                    >
+                      View BDT & USD Pricing
+                    </Link>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -192,57 +220,76 @@ export default async function HomePage() {
               </Link>
             </div>
 
-            <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-              {topSix.map((factory) => (
-                <article
-                  key={factory.id}
-                  className="flex flex-col rounded-2xl border border-[#dde5e1] bg-[#fcfefd] p-5 hover:border-emerald-300 transition-colors"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                      {factory.factory_code}
-                    </span>
-                    <VerificationBadge status={factory.status} />
-                  </div>
-                  <h3 className="mt-3 text-base font-bold text-slate-900">
-                    {factory.registered_name}
-                  </h3>
-                  <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-600">
-                    <MapPin className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
-                    <span>{factory.industrial_cluster}</span>
-                  </div>
-                  <p className="mt-2.5 text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                    {factory.core_products}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                      {factory.primary_sector}
-                    </span>
-                    {factory.certifications.slice(0, 2).map((cert) => (
-                      <span
-                        key={cert}
-                        className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800"
-                      >
-                        <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
-                        {cert}
+            {topSix.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#cfd9d4] bg-[#f8fbfa] px-6 py-12 text-center">
+                <h3 className="text-base font-bold text-slate-900">
+                  No verified factories published yet
+                </h3>
+                <p className="mt-1.5 text-sm text-slate-600 max-w-md mx-auto">
+                  Connect your Supabase database, submit a factory visit from the Field Agent PWA, and approve it in Admin Audit to publish live <code className="font-mono text-xs">UIX-</code> entities here.
+                </p>
+                <div className="mt-5 flex justify-center gap-3">
+                  <Link
+                    href="/login"
+                    className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-800"
+                  >
+                    Sign in to get started
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+                {topSix.map((factory) => (
+                  <article
+                    key={factory.id}
+                    className="flex flex-col rounded-2xl border border-[#dde5e1] bg-[#fcfefd] p-5 hover:border-emerald-300 transition-colors"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-mono text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                        {factory.factory_code}
                       </span>
-                    ))}
-                  </div>
-                  <div className="mt-auto pt-4 flex items-center justify-between border-t border-[#edf2ef] text-xs">
-                    <span className="inline-flex items-center gap-1 font-mono text-slate-500">
-                      <Lock className="h-3 w-3" aria-hidden="true" />
-                      {factory.contacts[0]?.phone_display || "+880 1••• ••••••"}
-                    </span>
-                    <Link
-                      href="/login"
-                      className="font-semibold text-emerald-700 hover:underline"
-                    >
-                      Unlock contact →
-                    </Link>
-                  </div>
-                </article>
-              ))}
-            </div>
+                      <VerificationBadge status={factory.status} />
+                    </div>
+                    <h3 className="mt-3 text-base font-bold text-slate-900">
+                      {factory.registered_name}
+                    </h3>
+                    <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-600">
+                      <MapPin className="h-3.5 w-3.5 text-emerald-700 shrink-0" aria-hidden="true" />
+                      <span>{factory.industrial_cluster}</span>
+                    </div>
+                    <p className="mt-2.5 text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                      {factory.core_products}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+                        {factory.primary_sector}
+                      </span>
+                      {factory.certifications.slice(0, 2).map((cert) => (
+                        <span
+                          key={cert}
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800"
+                        >
+                          <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+                          {cert}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-auto pt-4 flex items-center justify-between border-t border-[#edf2ef] text-xs">
+                      <span className="inline-flex items-center gap-1 font-mono text-slate-500">
+                        <Lock className="h-3 w-3" aria-hidden="true" />
+                        {factory.contacts[0]?.phone_display || "+880 1••• ••••••"}
+                      </span>
+                      <Link
+                        href="/login"
+                        className="font-semibold text-emerald-700 hover:underline"
+                      >
+                        Unlock contact →
+                      </Link>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       </main>

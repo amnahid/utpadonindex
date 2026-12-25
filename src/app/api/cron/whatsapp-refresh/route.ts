@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentSession } from "@/lib/auth";
-import { isSupabaseAdminConfigured } from "@/lib/supabase/config";
+import { isDemoModeEnabled, isSupabaseAdminConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getDemoStore } from "@/lib/demo/store";
 import { sendWhatsAppRefreshTemplate } from "@/lib/whatsapp/cloud-api";
@@ -47,6 +47,11 @@ async function runRefreshWave() {
         raw_content: result.renderedPreview,
       });
 
+      await supabase
+        .from("factories")
+        .update({ next_refresh_due_at: new Date(Date.now() + 60 * 86400 * 1000).toISOString() })
+        .eq("id", f.id);
+
       sent.push({
         factory_code: f.factory_code,
         phone: contact.phone_e164,
@@ -56,6 +61,8 @@ async function runRefreshWave() {
     }
     return sent;
   }
+
+  if (!isDemoModeEnabled()) return sent;
 
   // Demo Mode
   const store = getDemoStore();
@@ -108,7 +115,11 @@ async function runRefreshWave() {
 export async function GET(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET;
   const authHeader = request.headers.get("authorization");
-  if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
+  if (!cronSecret) {
+    if (!isDemoModeEnabled()) {
+      return NextResponse.json({ ok: false, message: "CRON_SECRET is not configured." }, { status: 401 });
+    }
+  } else if (authHeader !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ ok: false, message: "Unauthorized cron trigger." }, { status: 401 });
   }
   const sent = await runRefreshWave();

@@ -5,8 +5,16 @@ import {
   verifySSLCommerzSignature,
 } from "@/lib/billing/sslcommerz";
 import { applyCreditTopUp } from "@/lib/data/repository";
+import { isDemoModeEnabled } from "@/lib/supabase/config";
 
 export async function POST(request: NextRequest) {
+  if (!isSSLCommerzConfigured() && !isDemoModeEnabled()) {
+    return NextResponse.json(
+      { ok: false, message: "SSLCommerz webhook is not configured." },
+      { status: 503 }
+    );
+  }
+
   const formData = await request.formData().catch(() => null);
   if (!formData) {
     return NextResponse.json({ ok: false, message: "Invalid IPN form body." }, { status: 400 });

@@ -19,10 +19,10 @@ export default async function BuyerLayout({ children }: { children: React.ReactN
         creditBalance={session.wallet?.balance ?? 0}
         billingHref="/buyer/billing"
         links={[
-          { href: "/buyer/discover", label: "Discover Exporters" },
+          { href: "/buyer/discover", label: "Discover" },
           { href: "/buyer/rfq-match", label: "AI RFQ Matcher" },
-          { href: "/buyer/inspections", label: "$199 Live Inspections" },
-          { href: "/buyer/billing", label: "USD Billing" },
+          { href: "/buyer/inspections", label: "Live Audits" },
+          { href: "/buyer/billing", label: "Billing" },
         ]}
       />
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">{children}</main>

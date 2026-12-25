@@ -2,8 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
 import { BILLING_PLANS } from "@/lib/billing/credits";
-import { initiateSSLCommerzPayment } from "@/lib/billing/sslcommerz";
+import {
+  initiateSSLCommerzPayment,
+  isSSLCommerzConfigured,
+} from "@/lib/billing/sslcommerz";
 import { applyCreditTopUp } from "@/lib/data/repository";
+import { isDemoModeEnabled } from "@/lib/supabase/config";
 
 const Schema = z.object({
   planId: z.enum(["VENDOR_PRO_BDT", "VENDOR_TOPUP_BDT"]),
@@ -21,6 +25,17 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: false, message: "Invalid BDT plan." }, { status: 400 });
   }
 
+  if (!isSSLCommerzConfigured() && !isDemoModeEnabled()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "PAYMENT_GATEWAY_NOT_CONFIGURED",
+        message: "SSLCommerz payment gateway is not configured yet.",
+      },
+      { status: 503 }
+    );
+  }
+
   const plan = BILLING_PLANS[parsed.data.planId];
   const tranId = `UIX-SSL-${Date.now()}`;
 
@@ -35,7 +50,7 @@ export async function POST(request: NextRequest) {
     planId: plan.id,
   });
 
-  if (init.simulated) {
+  if (init.simulated && isDemoModeEnabled()) {
     await applyCreditTopUp({
       userId: session.user.id,
       credits: plan.credits,

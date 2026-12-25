@@ -40,9 +40,9 @@ export function PortalNavbar({
   return (
     <header className="sticky top-0 z-30 border-b border-[#dde5e1] bg-white/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-6 min-w-0">
+        <div className="flex items-center gap-4 min-w-0">
           <BrandLogo href={homeHref} subtitle={subtitle} />
-          <nav aria-label="Portal navigation" className="hidden md:flex items-center gap-1">
+          <nav aria-label="Portal navigation" className="hidden lg:flex items-center gap-0.5 min-w-0">
             {links.map((item) => {
               const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
               return (
@@ -50,7 +50,7 @@ export function PortalNavbar({
                   key={item.href}
                   href={item.href}
                   aria-current={isActive ? "page" : undefined}
-                  className="uix-nav-link rounded-lg px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
+                  className="uix-nav-link rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
                 >
                   {item.label}
                 </Link>
@@ -59,13 +59,13 @@ export function PortalNavbar({
           </nav>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           {typeof creditBalance === "number" && (
             <CreditBadge balance={creditBalance} href={billingHref} />
           )}
-          <div className="hidden sm:flex flex-col items-end leading-tight">
-            <span className="text-xs font-bold text-slate-900">{user.full_name}</span>
-            <span className="text-[11px] text-slate-500 capitalize">
+          <div className="hidden xl:flex flex-col items-end leading-tight max-w-[160px]">
+            <span className="text-xs font-bold text-slate-900 truncate max-w-full">{user.full_name}</span>
+            <span className="text-[11px] text-slate-500 capitalize truncate max-w-full">
               {user.agent_code || user.company_name || user.role}
             </span>
           </div>
@@ -84,7 +84,7 @@ export function PortalNavbar({
             aria-expanded={menuOpen}
             aria-controls="mobile-portal-nav"
             aria-label="Toggle navigation menu"
-            className="inline-flex md:hidden items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 cursor-pointer"
+            className="inline-flex lg:hidden items-center justify-center rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100 cursor-pointer"
           >
             {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -95,7 +95,7 @@ export function PortalNavbar({
         <nav
           id="mobile-portal-nav"
           aria-label="Mobile navigation"
-          className="md:hidden border-t border-[#edf2ef] bg-white px-4 py-3 space-y-1"
+          className="lg:hidden border-t border-[#edf2ef] bg-white px-4 py-3 space-y-1"
         >
           {links.map((item) => {
             const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
