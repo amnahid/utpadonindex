@@ -40,8 +40,8 @@ const PORTALS: Array<{
   {
     role: "agent",
     title: "Field Agent PWA",
-    subtitle: "Offline GPS Intake",
-    dest: "/agent/intake",
+    subtitle: "Ops Hub, GPS & Audits",
+    dest: "/agent",
     icon: Smartphone,
     style: "bg-white text-slate-900 hover:bg-slate-50 border-slate-300",
   },

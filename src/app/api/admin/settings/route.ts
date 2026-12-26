@@ -10,6 +10,7 @@ import {
 
 const PatchSettingsSchema = z.object({
   agent_payout_bdt: z.number().int().min(0).max(50000).optional(),
+  inspection_payout_bdt: z.number().int().min(0).max(100000).optional(),
   vendor_spam_cap_30d: z.number().int().min(1).max(100).optional(),
   max_gps_accuracy_m: z.number().int().min(10).max(5000).optional(),
   duplicate_radius_m: z.number().int().min(5).max(5000).optional(),

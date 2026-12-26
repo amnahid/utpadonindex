@@ -162,6 +162,51 @@ export function InspectionsClient({
                       {ins.checklist_notes}
                     </p>
                   )}
+                  {ins.status === "completed" && ins.report_summary && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <strong className="text-emerald-950">Field Audit Report</strong>
+                        {typeof ins.checkin_distance_m === "number" && (
+                          <span className="font-mono text-[10px] font-bold text-emerald-800 bg-white border border-emerald-200 rounded px-1.5 py-0.5">
+                            GPS Verified ({ins.checkin_distance_m}m from gate)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-emerald-900">{ins.report_summary}</p>
+                      {ins.report_checklist && ins.report_checklist.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {ins.report_checklist.map((item) => (
+                            <span
+                              key={item.key}
+                              className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                                item.result === "pass"
+                                  ? "bg-emerald-700 text-white"
+                                  : item.result === "flag"
+                                  ? "bg-rose-600 text-white"
+                                  : "bg-slate-200 text-slate-700"
+                              }`}
+                            >
+                              {item.result.toUpperCase()}: {item.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {ins.report_photos && ins.report_photos.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {ins.report_photos.map((photo, idx) =>
+                            photo.preview_url ? (
+                              <img
+                                key={`${photo.storage_path}-${idx}`}
+                                src={photo.preview_url}
+                                alt={photo.caption || `Inspection evidence ${idx + 1}`}
+                                className="h-16 w-24 rounded-lg object-cover border border-emerald-300"
+                              />
+                            ) : null
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
                     <span>Ref: {ins.payment_reference}</span>
                     <span>Requested {formatDhakaDate(ins.created_at)}</span>

@@ -179,7 +179,7 @@ export async function requirePermission(
 export function getHomePathForRole(role: UserRole): string {
   switch (role) {
     case "agent":
-      return "/agent/intake";
+      return "/agent";
     case "admin":
       return "/admin";
     case "vendor":

@@ -73,7 +73,17 @@ function createInitialStore(): DemoStoreState {
   const now = new Date().toISOString();
 
   const profiles: Profile[] = [
-    { ...DEMO_ACCOUNTS.agent, role: "agent", is_active: true, created_at: daysAgoIso(90) },
+    {
+      ...DEMO_ACCOUNTS.agent,
+      role: "agent",
+      is_active: true,
+      primary_cluster: "Gazipur (Konabari / Sreepur)",
+      payout_method: "bkash",
+      payout_account: "+8801711223344",
+      payout_account_name: "Tanvir Hossain",
+      daily_visit_target: 5,
+      created_at: daysAgoIso(90),
+    },
     { ...DEMO_ACCOUNTS.admin, role: "admin", is_active: true, created_at: daysAgoIso(120) },
     { ...DEMO_ACCOUNTS.vendor, role: "vendor", is_active: true, created_at: daysAgoIso(45) },
     { ...DEMO_ACCOUNTS.buyer, role: "buyer", is_active: true, created_at: daysAgoIso(30) },
@@ -561,6 +571,73 @@ function createInitialStore(): DemoStoreState {
       expContact: { name: "Kamal Uddin", role: "CEO", phone: "+8801711999888", email: "kamal@globalthread-fake.com", unlocks: 0 },
       procContact: { name: "Kamal Uddin", role: "CEO", phone: "+8801711999888", email: "kamal@globalthread-fake.com", unlocks: 0 },
     },
+    // REJECTED (needs fix & resubmit)
+    {
+      id: "fac-00013",
+      code: "UIX-00013",
+      name: "Gazipur Stitch & Wash Ltd.",
+      classification: "Direct Manufacturer (Own Factory)",
+      sector: "Knitwear & RMG",
+      cluster: "Gazipur (Konabari / Sreepur)",
+      address: "Plot 44, Joydebpur Road, Gazipur 1700",
+      workforce: "250 - 500",
+      web: "",
+      lat: 23.9721,
+      lng: 90.3418,
+      acc: 18,
+      products: "Cotton polo shirts, pique knitwear, enzyme washed tees",
+      exportStatus: "Mixed Export & Domestic",
+      markets: ["EU (Germany / Netherlands / France)", "UK"],
+      moq: "800 pcs • 35 days",
+      capacity: "120,000 pcs/month",
+      certs: ["OEKO-TEX Standard 100"],
+      machinery: "95 Juki sewing machines, 2 washing drums, 14 circular knitters",
+      materials: "24/1 combed cotton yarn, reactive dyes, woven neck labels",
+      needs: ["Boiler & Steam Efficiency", "Rooftop Solar EPC"],
+      power: "900 kW REB + 25,000 sq ft tin roof",
+      risk: 0.16,
+      optIn: "Yes",
+      verifiedDaysAgo: 3,
+      refreshDueInDays: 57,
+      status: "rejected",
+      auditNotes:
+        "Gate signboard photo was blurry and procurement phone number was incomplete. Recapture gate signboard in daylight and verify procurement contact.",
+      expContact: { name: "Rakibul Islam", role: "Commercial Manager", phone: "+8801718445511", email: "export@gazipurstitch-demo.com.bd", unlocks: 0 },
+      procContact: { name: "Shohag Mia", role: "Procurement Officer", phone: "+88017184455", email: "proc@gazipurstitch-demo.com.bd", unlocks: 0 },
+    },
+    // NEEDS REFRESH (overdue 60-day re-verification)
+    {
+      id: "fac-00014",
+      code: "UIX-00014",
+      name: "Konabari Eco Dyeing & Knit",
+      classification: "Export-Oriented Vertical Mill",
+      sector: "Knitwear & RMG",
+      cluster: "Gazipur (Konabari / Sreepur)",
+      address: "Plot 9, Konabari BSCIC, Gazipur 1700",
+      workforce: "500 - 1,000",
+      web: "https://konabarieco-demo.com.bd",
+      lat: 23.9810,
+      lng: 90.3260,
+      acc: 15,
+      products: "Dyed single jersey, rib fabrics, organic cotton hoodies",
+      exportStatus: "Direct Exporter (80%+)",
+      markets: ["EU (Germany / Netherlands / France)", "Canada"],
+      moq: "1,000 pcs • 40 days",
+      capacity: "220,000 pcs/month",
+      certs: ["GOTS Organic", "BSCI / amfori"],
+      machinery: "22 Fukuhara circular knitters, 6 Sclavos dyeing vessels, 140 Juki lines",
+      materials: "GOTS organic cotton yarn, softeners, enzyme wash chemicals",
+      needs: ["ETP / Water Treatment Plant", "Dyes & Specialty Chemicals"],
+      power: "1.6 MW captive gas + 38,000 sq ft roof",
+      risk: 0.09,
+      optIn: "Yes",
+      verifiedDaysAgo: 72,
+      refreshDueInDays: -12,
+      status: "needs_refresh",
+      auditNotes: "60-day WhatsApp refresh timed out — requires physical re-verification.",
+      expContact: { name: "Tariqul Alam", role: "Head of Export", phone: "+8801719334422", email: "export@konabarieco-demo.com.bd", unlocks: 0 },
+      procContact: { name: "Mizanur Rahman", role: "AGM Procurement", phone: "+8801719334423", email: "procurement@konabarieco-demo.com.bd", unlocks: 0 },
+    },
   ];
 
   const factories: Factory[] = [];
@@ -655,8 +732,13 @@ function createInitialStore(): DemoStoreState {
       submitted_by: DEMO_ACCOUNTS.agent.id,
       submitted_by_name: DEMO_ACCOUNTS.agent.full_name,
       submitted_by_code: DEMO_ACCOUNTS.agent.agent_code,
-      audited_by: s.status === "approved" || s.status === "flagged_broker" ? DEMO_ACCOUNTS.admin.id : null,
+      audited_by:
+        s.status === "approved" || s.status === "flagged_broker" || s.status === "rejected"
+          ? DEMO_ACCOUNTS.admin.id
+          : null,
       audit_notes: s.auditNotes,
+      revision_count: 0,
+      last_resubmitted_at: null,
       created_at: verifiedAt,
       updated_at: verifiedAt,
     };
@@ -721,7 +803,8 @@ function createInitialStore(): DemoStoreState {
     }
 
     if (s.status === "approved") {
-      const needsPhoneAudit = idx === 1 || idx === 4; // 10-20% sample for interactive audit demo
+      const needsPhoneAudit = idx === 1 || idx === 4 || idx === 6; // sample for audit demo
+      const isHeldSample = idx === 6;
       payouts.push({
         id: `pay-${s.code.toLowerCase()}`,
         agent_id: DEMO_ACCOUNTS.agent.id,
@@ -730,11 +813,22 @@ function createInitialStore(): DemoStoreState {
         factory_id: s.id,
         factory_code: s.code,
         factory_name: s.name,
+        payout_type: "factory_visit",
+        inspection_id: null,
         amount_bdt: AGENT_PAYOUT_PER_VISIT_BDT,
-        status: idx < 4 ? "paid" : "pending",
+        status: idx < 4 ? "paid" : isHeldSample ? "held" : "pending",
         phone_audit_required: needsPhoneAudit,
-        phone_audit_status: needsPhoneAudit ? (idx === 1 ? "passed" : "pending") : "not_required",
-        phone_audit_notes: idx === 1 ? "Confirmed direct MD office call — active washing floor." : null,
+        phone_audit_status: needsPhoneAudit
+          ? idx === 1
+            ? "passed"
+            : "pending"
+          : "not_required",
+        phone_audit_notes:
+          idx === 1
+            ? "Confirmed direct MD office call — active washing floor."
+            : isHeldSample
+            ? "Initial verification call went to voicemail — retrying tomorrow."
+            : null,
         paid_at: idx < 4 ? daysAgoIso(5) : null,
         created_at: verifiedAt,
       });
@@ -847,6 +941,9 @@ function createInitialStore(): DemoStoreState {
       factory_id: "fac-00001",
       factory_code: "UIX-00001",
       factory_name: "Apex Knit Composite Ltd.",
+      factory_address: factories.find((f) => f.id === "fac-00001")?.physical_address ?? null,
+      factory_gps_lat: factories.find((f) => f.id === "fac-00001")?.gps_lat ?? null,
+      factory_gps_lng: factories.find((f) => f.id === "fac-00001")?.gps_lng ?? null,
       industrial_cluster: "Gazipur (Konabari / Sreepur)",
       assigned_agent_id: null,
       assigned_agent_name: null,
@@ -858,6 +955,8 @@ function createInitialStore(): DemoStoreState {
         "Inspect organic cotton knitting floor, verify GOTS certificate validity, confirm 1,500 pcs MOQ lead time.",
       status: "requested",
       report_url: null,
+      report_checklist: [],
+      report_photos: [],
       created_at: new Date(Date.now() - 38 * 3600 * 1000).toISOString(),
       updated_at: new Date(Date.now() - 38 * 3600 * 1000).toISOString(),
     },
@@ -869,6 +968,9 @@ function createInitialStore(): DemoStoreState {
       factory_id: "fac-00004",
       factory_code: "UIX-00004",
       factory_name: "Bengal Craft Tannery & Footwear",
+      factory_address: factories.find((f) => f.id === "fac-00004")?.physical_address ?? null,
+      factory_gps_lat: factories.find((f) => f.id === "fac-00004")?.gps_lat ?? null,
+      factory_gps_lng: factories.find((f) => f.id === "fac-00004")?.gps_lng ?? null,
       industrial_cluster: "Hemayetpur Tannery Estate",
       assigned_agent_id: DEMO_ACCOUNTS.agent.id,
       assigned_agent_name: DEMO_ACCOUNTS.agent.full_name,
@@ -880,6 +982,8 @@ function createInitialStore(): DemoStoreState {
         "Verify LWG Gold certificate expiry, show DESMA line running, confirm 500-pair leather boot lead time.",
       status: "assigned",
       report_url: null,
+      report_checklist: [],
+      report_photos: [],
       created_at: daysAgoIso(1),
       updated_at: daysAgoIso(1),
     },
@@ -982,6 +1086,7 @@ function createInitialStore(): DemoStoreState {
 
   const platformSettings: PlatformSettings = {
     agent_payout_bdt: AGENT_PAYOUT_PER_VISIT_BDT,
+    inspection_payout_bdt: 1500,
     vendor_spam_cap_30d: VENDOR_SPAM_CAP_30D,
     max_gps_accuracy_m: 150,
     duplicate_radius_m: 50,
@@ -1052,7 +1157,7 @@ function createInitialStore(): DemoStoreState {
   ];
 
   return {
-    sequence: 12,
+    sequence: factories.length,
     profiles,
     factories,
     contacts,

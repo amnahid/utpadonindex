@@ -34,7 +34,10 @@ import { getFieldDB, type DraftPhoto } from "@/lib/pwa/db";
 import {
   EXPORT_MARKETS,
   TAXONOMY_CATEGORY_LABELS,
+  type AgentRevisionFactory,
   type GroupedTaxonomies,
+  type OcrCardSuggestion,
+  type PlatformSettings,
   type TaxonomyCategory,
   type TaxonomyOption,
 } from "@/types/domain";
@@ -124,12 +127,27 @@ interface PersistedDraft {
 export function IntakeWizard({
   agentCode,
   initialTaxonomies,
+  settings,
+  draftId,
+  initialRevisionFactory,
+  revisionMode = "fix",
 }: {
   agentCode: string;
   initialTaxonomies: GroupedTaxonomies;
+  settings?: PlatformSettings;
+  draftId?: number;
+  initialRevisionFactory?: AgentRevisionFactory | null;
+  revisionMode?: "fix" | "refresh";
 }) {
+  const maxGpsAccuracyM = settings?.max_gps_accuracy_m ?? MAX_GPS_ACCURACY_M;
+  const duplicateRadiusM = settings?.duplicate_radius_m ?? 50;
+  const agentPayoutBdt = settings?.agent_payout_bdt ?? 250;
+
   const router = useRouter();
   const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const [activeDraftId, setActiveDraftId] = React.useState<number | undefined>(draftId);
+  const [ocrSuggestion, setOcrSuggestion] = React.useState<OcrCardSuggestion | null>(null);
+  const isRevising = Boolean(initialRevisionFactory);
 
   const [taxonomies, setTaxonomies] = React.useState<GroupedTaxonomies>(initialTaxonomies);
   const [proposeCategory, setProposeCategory] = React.useState<TaxonomyCategory | null>(null);
@@ -150,49 +168,148 @@ export function IntakeWizard({
   const [duplicates, setDuplicates] = React.useState<DuplicateMatch[]>([]);
 
   // Form state
-  const [registeredName, setRegisteredName] = React.useState("");
+  const rev = initialRevisionFactory ?? null;
+  const [registeredName, setRegisteredName] = React.useState(rev?.registered_name ?? "");
   const [entityClass, setEntityClass] = React.useState<string>(
-    initialTaxonomies.entity_classifications[0]?.label ?? "Direct Manufacturer (Own Factory)"
+    rev?.entity_classification ??
+      initialTaxonomies.entity_classifications[0]?.label ??
+      "Direct Manufacturer (Own Factory)"
   );
   const [sector, setSector] = React.useState<string>(
-    initialTaxonomies.sectors[0]?.label ?? "Knitwear & RMG"
+    rev?.primary_sector ?? initialTaxonomies.sectors[0]?.label ?? "Knitwear & RMG"
   );
   const [cluster, setCluster] = React.useState<string>(
-    initialTaxonomies.industrial_clusters[0]?.label ?? "Gazipur (Konabari / Sreepur)"
+    rev?.industrial_cluster ??
+      initialTaxonomies.industrial_clusters[0]?.label ??
+      "Gazipur (Konabari / Sreepur)"
   );
-  const [address, setAddress] = React.useState("");
-  const [workforce, setWorkforce] = React.useState<string>("250 - 500");
-  const [website, setWebsite] = React.useState("");
-  const [gps, setGps] = React.useState<GpsFix | null>(null);
+  const [address, setAddress] = React.useState(rev?.physical_address ?? "");
+  const [workforce, setWorkforce] = React.useState<string>(rev?.workforce_size ?? "250 - 500");
+  const [website, setWebsite] = React.useState(rev?.website_or_fb ?? "");
+  const [gps, setGps] = React.useState<GpsFix | null>(
+    rev && rev.gps_lat !== null && rev.gps_lng !== null && rev.gps_accuracy_m !== null
+      ? { lat: rev.gps_lat, lng: rev.gps_lng, accuracyM: rev.gps_accuracy_m }
+      : null
+  );
 
-  const [coreProducts, setCoreProducts] = React.useState("");
-  const [exportStatus, setExportStatus] = React.useState<string>(EXPORT_STATUS_OPTIONS[0]);
-  const [exportMarkets, setExportMarkets] = React.useState<string[]>(["EU (Germany / Netherlands / France)"]);
-  const [moq, setMoq] = React.useState("1,000 pcs • 45 days");
-  const [capacity, setCapacity] = React.useState("150,000 pcs/month");
-  const [certs, setCerts] = React.useState<string[]>(["OEKO-TEX Standard 100"]);
+  const [coreProducts, setCoreProducts] = React.useState(rev?.core_products ?? "");
+  const [exportStatus, setExportStatus] = React.useState<string>(
+    rev?.export_status ?? EXPORT_STATUS_OPTIONS[0]
+  );
+  const [exportMarkets, setExportMarkets] = React.useState<string[]>(
+    rev?.export_markets?.length ? rev.export_markets : ["EU (Germany / Netherlands / France)"]
+  );
+  const [moq, setMoq] = React.useState(rev?.moq_lead_time ?? "1,000 pcs • 45 days");
+  const [capacity, setCapacity] = React.useState(rev?.monthly_capacity ?? "150,000 pcs/month");
+  const [certs, setCerts] = React.useState<string[]>(
+    rev ? rev.certifications : ["OEKO-TEX Standard 100"]
+  );
 
-  const [machinery, setMachinery] = React.useState("");
-  const [rawMaterials, setRawMaterials] = React.useState("");
-  const [vendorNeeds, setVendorNeeds] = React.useState<string[]>(["Rooftop Solar EPC"]);
-  const [powerProfile, setPowerProfile] = React.useState<string>(POWER_PRESETS[1]);
+  const [machinery, setMachinery] = React.useState(rev?.machinery_observed ?? "");
+  const [rawMaterials, setRawMaterials] = React.useState(rev?.raw_materials ?? "");
+  const [vendorNeeds, setVendorNeeds] = React.useState<string[]>(
+    rev ? rev.vendor_needs : ["Rooftop Solar EPC"]
+  );
+  const [powerProfile, setPowerProfile] = React.useState<string>(
+    rev?.power_roof_profile || POWER_PRESETS[1]
+  );
 
   const [photos, setPhotos] = React.useState<Array<DraftPhoto & { previewUrl?: string }>>([]);
 
-  const [commName, setCommName] = React.useState("");
-  const [commRole, setCommRole] = React.useState("Head of Merchandising");
-  const [commPhone, setCommPhone] = React.useState("+8801");
-  const [commEmail, setCommEmail] = React.useState("");
-  const [procName, setProcName] = React.useState("");
-  const [procRole, setProcRole] = React.useState("Procurement Manager");
-  const [procPhone, setProcPhone] = React.useState("+8801");
-  const [procEmail, setProcEmail] = React.useState("");
-  const [waOptIn, setWaOptIn] = React.useState<"Yes" | "No">("Yes");
+  const [commName, setCommName] = React.useState(rev?.commercial_contact.name ?? "");
+  const [commRole, setCommRole] = React.useState(
+    rev?.commercial_contact.designation || "Head of Merchandising"
+  );
+  const [commPhone, setCommPhone] = React.useState(rev?.commercial_contact.phone || "+8801");
+  const [commEmail, setCommEmail] = React.useState(rev?.commercial_contact.email ?? "");
+  const [procName, setProcName] = React.useState(rev?.procurement_contact.name ?? "");
+  const [procRole, setProcRole] = React.useState(
+    rev?.procurement_contact.designation || "Procurement Manager"
+  );
+  const [procPhone, setProcPhone] = React.useState(rev?.procurement_contact.phone || "+8801");
+  const [procEmail, setProcEmail] = React.useState(rev?.procurement_contact.email ?? "");
+  const [waOptIn, setWaOptIn] = React.useState<"Yes" | "No">(rev?.whatsapp_opt_in ?? "Yes");
 
   const hydratedRef = React.useRef(false);
 
-  // Restore saved draft from localStorage once on mount
+  // Cache approved taxonomies in IndexedDB for offline fallback
   React.useEffect(() => {
+    void getFieldDB()
+      .cachedTaxonomies.put({
+        id: "default",
+        data: initialTaxonomies,
+        cached_at: new Date().toISOString(),
+      })
+      .catch(() => {});
+  }, [initialTaxonomies]);
+
+  // Restore saved draft from Dexie (draftId) OR localStorage once on mount
+  React.useEffect(() => {
+    if (initialRevisionFactory) {
+      hydratedRef.current = true;
+      return;
+    }
+
+    if (draftId) {
+      void getFieldDB()
+        .draftVisits.get(draftId)
+        .then(async (saved) => {
+          if (!saved) return;
+          setRegisteredName(saved.registered_name === "Untitled Factory" ? "" : saved.registered_name);
+          setEntityClass(saved.entity_classification);
+          setSector(saved.primary_sector);
+          setCluster(saved.industrial_cluster);
+          setAddress(saved.physical_address);
+          setWorkforce(saved.workforce_size);
+          setWebsite(saved.website_or_fb);
+          if (saved.gps_lat !== null && saved.gps_lng !== null && saved.gps_accuracy_m !== null) {
+            setGps({ lat: saved.gps_lat, lng: saved.gps_lng, accuracyM: saved.gps_accuracy_m });
+          }
+          setCoreProducts(saved.core_products);
+          setExportStatus(saved.export_status);
+          setExportMarkets(saved.export_markets);
+          setMoq(saved.moq_lead_time);
+          setCapacity(saved.monthly_capacity);
+          setCerts(saved.certifications);
+          setMachinery(saved.machinery_observed);
+          setRawMaterials(saved.raw_materials);
+          setVendorNeeds(saved.vendor_needs);
+          setPowerProfile(saved.power_roof_profile);
+          setCommName(saved.commercial_contact_name);
+          setCommRole(saved.commercial_contact_designation);
+          setCommPhone(saved.commercial_contact_phone || "+8801");
+          setCommEmail(saved.commercial_contact_email);
+          setProcName(saved.procurement_contact_name);
+          setProcRole(saved.procurement_contact_designation);
+          setProcPhone(saved.procurement_contact_phone || "+8801");
+          setProcEmail(saved.procurement_contact_email);
+          setWaOptIn(saved.whatsapp_opt_in);
+          const restoredPhotos = await Promise.all(
+            saved.photos.map(async (p) => {
+              const previewUrl = await new Promise<string>((resolve) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result));
+                reader.onerror = () => resolve("");
+                reader.readAsDataURL(p.blob);
+              });
+              return { ...p, previewUrl: previewUrl || undefined };
+            })
+          );
+          setPhotos(restoredPhotos);
+          setActiveDraftId(saved.id);
+          setRestoredFromStorage(true);
+          setStatusMessage({
+            type: "ok",
+            text: `Loaded offline draft "${saved.registered_name}" with ${saved.photos.length} watermarked photo(s).`,
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          hydratedRef.current = true;
+        });
+      return;
+    }
+
     try {
       const raw = localStorage.getItem(AUTOSAVE_KEY);
       if (raw) {
@@ -524,7 +641,7 @@ export function IntakeWizard({
   }, [registeredName, entityClass, machinery, commPhone, procPhone, step]);
 
   // Step completion & readiness checklist
-  const gpsValid = Boolean(gps && gps.accuracyM <= MAX_GPS_ACCURACY_M && duplicates.length === 0);
+  const gpsValid = Boolean(gps && gps.accuracyM <= maxGpsAccuracyM && duplicates.length === 0);
   const step1Complete = gpsValid && registeredName.trim().length >= 2 && address.trim().length >= 4;
   const step2Complete = coreProducts.trim().length >= 4 && moq.trim().length >= 2;
   const step3Complete = machinery.trim().length >= 4;
@@ -546,7 +663,7 @@ export function IntakeWizard({
         ? "Not captured yet"
         : duplicates.length > 0
         ? `Duplicate ${duplicates[0].distance_m}m away`
-        : gps.accuracyM > MAX_GPS_ACCURACY_M
+        : gps.accuracyM > maxGpsAccuracyM
         ? `Weak signal (±${gps.accuracyM}m)`
         : `Locked ±${gps.accuracyM}m • Clear`,
       done: gpsValid,
@@ -638,8 +755,8 @@ export function IntakeWizard({
     const errs: Record<string, string> = {};
     if (targetStep === 1) {
       if (!gps) errs.gps = "Capture a GPS lock near the main gate before continuing.";
-      else if (gps.accuracyM > MAX_GPS_ACCURACY_M)
-        errs.gps = `GPS accuracy (±${gps.accuracyM}m) exceeds ±${MAX_GPS_ACCURACY_M}m limit.`;
+      else if (gps.accuracyM > maxGpsAccuracyM)
+        errs.gps = `GPS accuracy (±${gps.accuracyM}m) exceeds ±${maxGpsAccuracyM}m limit.`;
       else if (duplicates.length > 0)
         errs.gps = `Duplicate factory ${duplicates[0].factory_code} detected ${duplicates[0].distance_m}m away.`;
       if (registeredName.trim().length < 2)
@@ -686,12 +803,11 @@ export function IntakeWizard({
     const db = getFieldDB();
     const now = new Date().toISOString();
     const cleanPhotos: DraftPhoto[] = photos.map(({ previewUrl: _omit, ...rest }) => rest);
-    await db.draftVisits.add({
-      localId: `local-${Date.now()}`,
-      factoryCodeDraft: `DRAFT-${String(Date.now()).slice(-4)}`,
+    const payload = {
       status,
-      createdAt: now,
       updatedAt: now,
+      reviseFactoryId: initialRevisionFactory?.id,
+      reviseFactoryCode: initialRevisionFactory?.factory_code,
       registered_name: registeredName || "Untitled Factory",
       entity_classification: entityClass,
       primary_sector: sector,
@@ -722,7 +838,21 @@ export function IntakeWizard({
       procurement_contact_phone: procPhone,
       procurement_contact_email: procEmail,
       whatsapp_opt_in: waOptIn,
+    };
+
+    if (activeDraftId) {
+      await db.draftVisits.update(activeDraftId, payload);
+      return activeDraftId;
+    }
+
+    const newId = await db.draftVisits.add({
+      localId: `local-${Date.now()}`,
+      factoryCodeDraft: `DRAFT-${String(Date.now()).slice(-4)}`,
+      createdAt: now,
+      ...payload,
     });
+    setActiveDraftId(newId);
+    return newId;
   }
 
   async function handleSaveDraft() {
@@ -807,8 +937,13 @@ export function IntakeWizard({
         }
       }
 
-      const submitRes = await fetch("/api/agent/submit", {
-        method: "POST",
+      const submitEndpoint = initialRevisionFactory
+        ? `/api/agent/submissions/${initialRevisionFactory.id}`
+        : "/api/agent/submit";
+      const submitMethod = initialRevisionFactory ? "PATCH" : "POST";
+
+      const submitRes = await fetch(submitEndpoint, {
+        method: submitMethod,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           registered_name: registeredName.trim(),
@@ -861,6 +996,14 @@ export function IntakeWizard({
 
       try {
         localStorage.removeItem(AUTOSAVE_KEY);
+        if (activeDraftId) {
+          await getFieldDB().draftVisits.update(activeDraftId, {
+            status: "synced",
+            syncedFactoryCode: submitJson.factory.factory_code,
+            errorMessage: undefined,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       } catch {}
 
       setReceipt({
@@ -893,7 +1036,7 @@ export function IntakeWizard({
               <CheckCircle2 className="h-8 w-8" aria-hidden="true" />
             </span>
             <p className="mt-4 font-mono text-xs font-bold uppercase tracking-widest text-emerald-300">
-              Ground-Truth Submission Recorded
+              {isRevising ? "Revision Resubmitted for Audit" : "Ground-Truth Submission Recorded"}
             </p>
             <h1 className="mt-1.5 text-2xl sm:text-3xl font-extrabold tracking-tight">
               {receipt.factory_code}
@@ -909,7 +1052,7 @@ export function IntakeWizard({
               </div>
               <div className="rounded-xl border border-[#e6ede9] bg-[#f8fbfa] p-3">
                 <div className="text-[10px] font-bold uppercase text-slate-500">Estimated Payout</div>
-                <div className="mt-1 font-bold text-emerald-800">৳250 upon approval</div>
+                <div className="mt-1 font-bold text-emerald-800">৳{agentPayoutBdt} upon approval</div>
               </div>
               <div className="rounded-xl border border-[#e6ede9] bg-[#f8fbfa] p-3">
                 <div className="text-[10px] font-bold uppercase text-slate-500">GPS Lock</div>
@@ -988,6 +1131,34 @@ export function IntakeWizard({
         </div>
       </div>
 
+      {/* Revision / Re-Verification Banner */}
+      {initialRevisionFactory && (
+        <div
+          role="status"
+          className={`rounded-xl border px-4 py-3 text-xs space-y-1 ${
+            revisionMode === "refresh"
+              ? "border-amber-300 bg-amber-50 text-amber-950"
+              : "border-rose-300 bg-rose-50 text-rose-950"
+          }`}
+        >
+          <div className="font-bold flex flex-wrap items-center gap-2">
+            <span className="font-mono bg-white/80 px-1.5 py-0.5 rounded border border-black/10">
+              {initialRevisionFactory.factory_code}
+            </span>
+            <span>
+              {revisionMode === "refresh"
+                ? "On-Site 60-Day Re-Verification Mode"
+                : `Fix & Resubmit Mode (Revision #${initialRevisionFactory.revision_count + 1})`}
+            </span>
+          </div>
+          {initialRevisionFactory.audit_notes && (
+            <p>
+              <strong>Admin Feedback:</strong> {initialRevisionFactory.audit_notes}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Restored draft banner */}
       {restoredFromStorage && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2 text-xs text-sky-950">
@@ -1015,6 +1186,7 @@ export function IntakeWizard({
               score={readinessScore}
               brokerWarnings={brokerWarnings}
               lastSavedLabel={lastSavedLabel}
+              payoutBdt={agentPayoutBdt}
               onJumpToStep={moveToStep}
             />
           </div>
@@ -1072,6 +1244,9 @@ export function IntakeWizard({
                     }}
                     onDuplicatesChange={setDuplicates}
                     hasValidationError={Boolean(fieldErrors.gps)}
+                    maxAccuracyM={maxGpsAccuracyM}
+                    duplicateRadiusM={duplicateRadiusM}
+                    excludeFactoryId={initialRevisionFactory?.id}
                   />
                   {fieldErrors.gps && (
                     <p className="-mt-3 text-xs font-semibold text-rose-700">{fieldErrors.gps}</p>
@@ -1636,7 +1811,96 @@ export function IntakeWizard({
                     gpsAccuracyM={gps?.accuracyM ?? null}
                     photos={photos}
                     onChange={setPhotos}
+                    onOcrSuggestion={(s) => setOcrSuggestion(s)}
                   />
+
+                  {ocrSuggestion && (
+                    <div className="rounded-2xl border border-emerald-300 bg-emerald-50/70 p-4 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-emerald-950 flex items-center gap-1.5">
+                            <Sparkles className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                            <span>
+                              AI OCR Extracted ({ocrSuggestion.photo_type === "gate_photo" ? "Signboard" : "Visiting Card"}) •{" "}
+                              {Math.round(ocrSuggestion.confidence * 100)}% confidence
+                            </span>
+                          </div>
+                          {ocrSuggestion.raw_note && (
+                            <p className="text-[11px] text-emerald-800/80 mt-0.5">{ocrSuggestion.raw_note}</p>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setOcrSuggestion(null)}
+                          className="text-[11px] font-bold text-slate-600 hover:underline cursor-pointer"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-1.5 text-slate-800 bg-white/80 rounded-xl p-2.5 border border-emerald-200/70">
+                        {ocrSuggestion.factory_name && (
+                          <div><strong>Factory:</strong> {ocrSuggestion.factory_name}</div>
+                        )}
+                        {ocrSuggestion.contact_name && (
+                          <div><strong>Contact:</strong> {ocrSuggestion.contact_name}</div>
+                        )}
+                        {ocrSuggestion.phone && (
+                          <div><strong>Phone:</strong> {ocrSuggestion.phone}</div>
+                        )}
+                        {ocrSuggestion.email && (
+                          <div><strong>Email:</strong> {ocrSuggestion.email}</div>
+                        )}
+                        {ocrSuggestion.physical_address && (
+                          <div className="sm:col-span-2"><strong>Address:</strong> {ocrSuggestion.physical_address}</div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            if (ocrSuggestion.factory_name) setRegisteredName(ocrSuggestion.factory_name);
+                            if (ocrSuggestion.physical_address) setAddress(ocrSuggestion.physical_address);
+                            if (ocrSuggestion.website) setWebsite(ocrSuggestion.website);
+                            setStatusMessage({ type: "ok", text: "Applied OCR details to Factory Identity (Step 1)." });
+                          }}
+                        >
+                          Apply to Identity
+                        </Button>
+                        {ocrSuggestion.contact_name && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              if (ocrSuggestion.contact_name) setCommName(ocrSuggestion.contact_name);
+                              if (ocrSuggestion.designation) setCommRole(ocrSuggestion.designation);
+                              if (ocrSuggestion.phone) setCommPhone(ocrSuggestion.phone);
+                              if (ocrSuggestion.email) setCommEmail(ocrSuggestion.email);
+                              setStatusMessage({ type: "ok", text: "Applied OCR details to Commercial Contact (Step 5)." });
+                            }}
+                          >
+                            Apply to Commercial
+                          </Button>
+                        )}
+                        {ocrSuggestion.contact_name && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              if (ocrSuggestion.contact_name) setProcName(ocrSuggestion.contact_name);
+                              if (ocrSuggestion.designation) setProcRole(ocrSuggestion.designation);
+                              if (ocrSuggestion.phone) setProcPhone(ocrSuggestion.phone);
+                              if (ocrSuggestion.email) setProcEmail(ocrSuggestion.email);
+                              setStatusMessage({ type: "ok", text: "Applied OCR details to Procurement Contact (Step 5)." });
+                            }}
+                          >
+                            Apply to Procurement
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
 
@@ -1957,6 +2221,7 @@ export function IntakeWizard({
             score={readinessScore}
             brokerWarnings={brokerWarnings}
             lastSavedLabel={lastSavedLabel}
+            payoutBdt={agentPayoutBdt}
             onJumpToStep={moveToStep}
           />
         </div>

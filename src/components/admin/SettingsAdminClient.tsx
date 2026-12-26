@@ -28,6 +28,7 @@ type SettingsTab = "guardrails" | "health" | "logs";
 
 const DEFAULTS = {
   agent_payout_bdt: 250,
+  inspection_payout_bdt: 1500,
   vendor_spam_cap_30d: 8,
   max_gps_accuracy_m: 150,
   duplicate_radius_m: 50,
@@ -55,6 +56,7 @@ export function SettingsAdminClient({
   const [tab, setTab] = React.useState<SettingsTab>(canManageSettings ? "guardrails" : "logs");
   const [form, setForm] = React.useState({
     agent_payout_bdt: initialSettings.agent_payout_bdt,
+    inspection_payout_bdt: initialSettings.inspection_payout_bdt,
     vendor_spam_cap_30d: initialSettings.vendor_spam_cap_30d,
     max_gps_accuracy_m: initialSettings.max_gps_accuracy_m,
     duplicate_radius_m: initialSettings.duplicate_radius_m,
@@ -114,6 +116,7 @@ export function SettingsAdminClient({
       }
       setForm({
         agent_payout_bdt: json.settings.agent_payout_bdt,
+        inspection_payout_bdt: json.settings.inspection_payout_bdt,
         vendor_spam_cap_30d: json.settings.vendor_spam_cap_30d,
         max_gps_accuracy_m: json.settings.max_gps_accuracy_m,
         duplicate_radius_m: json.settings.duplicate_radius_m,
@@ -340,6 +343,23 @@ export function SettingsAdminClient({
                     disabled={!canManageSettings}
                     value={form.inspection_fee_usd}
                     onChange={(e) => setForm({ ...form, inspection_fee_usd: Number(e.target.value) })}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 text-sm font-mono disabled:bg-slate-50"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="set-insp-payout" className="block text-xs font-bold text-slate-700 mb-1">
+                    Live Inspection Bonus (৳ BDT)
+                  </label>
+                  <input
+                    id="set-insp-payout"
+                    type="number"
+                    min={0}
+                    max={100000}
+                    disabled={!canManageSettings}
+                    value={form.inspection_payout_bdt}
+                    onChange={(e) =>
+                      setForm({ ...form, inspection_payout_bdt: Number(e.target.value) })
+                    }
                     className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3 text-sm font-mono disabled:bg-slate-50"
                   />
                 </div>

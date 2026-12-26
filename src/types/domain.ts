@@ -16,6 +16,10 @@ export type InspectionStatus =
   | "completed"
   | "cancelled";
 
+export type PayoutMethod = "bkash" | "nagad" | "bank";
+
+export type PayoutType = "factory_visit" | "live_inspection";
+
 export interface Profile {
   id: string;
   role: UserRole;
@@ -25,6 +29,11 @@ export interface Profile {
   phone?: string | null;
   agent_code?: string | null;
   is_active: boolean;
+  primary_cluster?: string | null;
+  payout_method?: PayoutMethod | null;
+  payout_account?: string | null;
+  payout_account_name?: string | null;
+  daily_visit_target?: number;
   created_at: string;
 }
 
@@ -90,6 +99,8 @@ export interface Factory {
   submitted_by_code?: string;
   audited_by: string | null;
   audit_notes: string | null;
+  revision_count?: number;
+  last_resubmitted_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -144,6 +155,8 @@ export interface AgentPayout {
   factory_id: string;
   factory_code?: string;
   factory_name?: string;
+  payout_type?: PayoutType;
+  inspection_id?: string | null;
   amount_bdt: number;
   status: "pending" | "batched" | "paid" | "held";
   phone_audit_required: boolean;
@@ -206,6 +219,20 @@ export interface WhatsAppRefreshLog {
   created_at: string;
 }
 
+export interface InspectionChecklistItem {
+  key: string;
+  label: string;
+  result: "pass" | "flag" | "na";
+  note?: string;
+}
+
+export interface InspectionReportPhoto {
+  storage_path: string;
+  preview_url?: string;
+  caption?: string;
+  captured_at: string;
+}
+
 export interface InspectionRequest {
   id: string;
   buyer_id: string;
@@ -214,6 +241,9 @@ export interface InspectionRequest {
   factory_id: string;
   factory_code?: string;
   factory_name?: string;
+  factory_address?: string | null;
+  factory_gps_lat?: number | null;
+  factory_gps_lng?: number | null;
   industrial_cluster?: string;
   assigned_agent_id: string | null;
   assigned_agent_name?: string | null;
@@ -224,6 +254,15 @@ export interface InspectionRequest {
   checklist_notes: string | null;
   status: InspectionStatus;
   report_url: string | null;
+  checkin_lat?: number | null;
+  checkin_lng?: number | null;
+  checkin_accuracy_m?: number | null;
+  checkin_distance_m?: number | null;
+  checked_in_at?: string | null;
+  report_summary?: string | null;
+  report_checklist?: InspectionChecklistItem[];
+  report_photos?: InspectionReportPhoto[];
+  completed_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -314,6 +353,7 @@ export interface SessionAuthz {
 
 export interface PlatformSettings {
   agent_payout_bdt: number;
+  inspection_payout_bdt: number;
   vendor_spam_cap_30d: number;
   max_gps_accuracy_m: number;
   duplicate_radius_m: number;
@@ -323,6 +363,127 @@ export interface PlatformSettings {
   broker_risk_alert_threshold: number;
   updated_by: string | null;
   updated_at: string;
+}
+
+export interface AgentNavCounts {
+  openInspections: number;
+  actionNeededSubmissions: number;
+  heldPayouts: number;
+}
+
+export interface AgentDashboardData {
+  profile: Profile;
+  todaySubmissions: number;
+  monthSubmissions: number;
+  dailyTarget: number;
+  streakDays: number;
+  approvalRatePct: number;
+  statusCounts: {
+    total: number;
+    pending_audit: number;
+    approved: number;
+    rejected: number;
+    flagged_broker: number;
+    needs_refresh: number;
+  };
+  earnings: {
+    pendingBdt: number;
+    heldBdt: number;
+    paidBdt: number;
+    approvedVisits: number;
+    completedInspections: number;
+  };
+  actionNeeded: {
+    inspections: InspectionRequest[];
+    revisions: Array<{
+      id: string;
+      factory_code: string;
+      registered_name: string;
+      industrial_cluster: string;
+      status: VerificationStatus;
+      audit_notes: string | null;
+      updated_at: string;
+    }>;
+    heldPayouts: AgentPayout[];
+  };
+  recentSubmissions: Array<{
+    id: string;
+    factory_code: string;
+    registered_name: string;
+    primary_sector: string;
+    industrial_cluster: string;
+    status: VerificationStatus;
+    broker_risk_score: number;
+    created_at: string;
+    updated_at: string;
+  }>;
+  rates: {
+    agent_payout_bdt: number;
+    inspection_payout_bdt: number;
+    max_gps_accuracy_m: number;
+    duplicate_radius_m: number;
+  };
+}
+
+export interface NearbyFactoryItem {
+  id: string;
+  factory_code: string;
+  registered_name: string;
+  primary_sector: string;
+  industrial_cluster: string;
+  physical_address: string | null;
+  status: VerificationStatus;
+  gps_lat: number | null;
+  gps_lng: number | null;
+  last_verified_at: string;
+  next_refresh_due_at: string;
+  distance_m: number | null;
+  needs_refresh_flag: boolean;
+}
+
+export interface OcrCardSuggestion {
+  photo_type: "visiting_card" | "gate_photo";
+  factory_name?: string;
+  physical_address?: string;
+  contact_name?: string;
+  designation?: string;
+  phone?: string;
+  email?: string;
+  website?: string;
+  confidence: number;
+  model: string;
+  raw_note?: string;
+}
+
+export interface AgentRevisionFactory {
+  id: string;
+  factory_code: string;
+  registered_name: string;
+  entity_classification: string;
+  primary_sector: string;
+  industrial_cluster: string;
+  physical_address: string;
+  workforce_size: string;
+  website_or_fb: string;
+  gps_lat: number | null;
+  gps_lng: number | null;
+  gps_accuracy_m: number | null;
+  core_products: string;
+  export_status: string;
+  export_markets: string[];
+  moq_lead_time: string;
+  monthly_capacity: string;
+  certifications: string[];
+  machinery_observed: string;
+  raw_materials: string;
+  vendor_needs: string[];
+  power_roof_profile: string;
+  whatsapp_opt_in: "Yes" | "No";
+  status: VerificationStatus;
+  audit_notes: string | null;
+  revision_count: number;
+  commercial_contact: { name: string; designation: string; phone: string; email: string };
+  procurement_contact: { name: string; designation: string; phone: string; email: string };
 }
 
 export interface AdminAuditLog {

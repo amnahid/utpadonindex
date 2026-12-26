@@ -314,8 +314,11 @@ export function PayoutsClient({
               {visible.map((p) => (
                 <tr key={p.id} className="hover:bg-slate-50/70">
                   <th className="px-4 py-3 font-semibold text-slate-900">
-                    <div className="font-mono text-xs text-emerald-800">
-                      {p.agent_code} • {p.factory_code}
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs text-emerald-800">
+                      <span>{p.agent_code} • {p.factory_code}</span>
+                      <Badge tone={p.payout_type === "live_inspection" ? "blue" : "slate"}>
+                        {p.payout_type === "live_inspection" ? "Live Inspection" : "Factory Visit"}
+                      </Badge>
                     </div>
                     <div>{p.factory_name}</div>
                   </th>

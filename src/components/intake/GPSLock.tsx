@@ -15,6 +15,7 @@ import {
   FlaskConical,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { clientHaversineMeters, getFieldDB } from "@/lib/pwa/db";
 import { MAX_GPS_ACCURACY_M } from "@/lib/billing/credits";
 
 export interface GpsFix {
@@ -31,7 +32,7 @@ export interface DuplicateMatch {
   distance_m: number;
 }
 
-function getAccuracyMeta(accuracyM: number) {
+function getAccuracyMeta(accuracyM: number, maxAccuracyM: number) {
   if (accuracyM <= 30) {
     return {
       label: "High Precision",
@@ -41,11 +42,11 @@ function getAccuracyMeta(accuracyM: number) {
       barClass: "bg-emerald-600",
     };
   }
-  if (accuracyM <= MAX_GPS_ACCURACY_M) {
+  if (accuracyM <= maxAccuracyM) {
     return {
       label: "Acceptable Lock",
       tone: "amber",
-      barPct: Math.max(30, 100 - Math.round((accuracyM / MAX_GPS_ACCURACY_M) * 65)),
+      barPct: Math.max(30, 100 - Math.round((accuracyM / maxAccuracyM) * 65)),
       badgeClass: "bg-amber-100 text-amber-900 border-amber-300",
       barClass: "bg-amber-500",
     };
@@ -64,35 +65,78 @@ export function GPSLock({
   onChange,
   onDuplicatesChange,
   hasValidationError,
+  maxAccuracyM = MAX_GPS_ACCURACY_M,
+  duplicateRadiusM = 50,
+  excludeFactoryId,
 }: {
   value: GpsFix | null;
   onChange: (fix: GpsFix) => void;
   onDuplicatesChange: (dups: DuplicateMatch[]) => void;
   hasValidationError?: boolean;
+  maxAccuracyM?: number;
+  duplicateRadiusM?: number;
+  excludeFactoryId?: string;
 }) {
   const [locking, setLocking] = React.useState(false);
   const [checkingDup, setCheckingDup] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [duplicates, setDuplicates] = React.useState<DuplicateMatch[]>([]);
   const [dupChecked, setDupChecked] = React.useState(false);
+  const [checkedOffline, setCheckedOffline] = React.useState(false);
   const [qaOpen, setQaOpen] = React.useState(false);
+
+  async function runOfflineDuplicateFallback(lat: number, lng: number) {
+    try {
+      const cached = await getFieldDB().cachedClusterFactories.toArray();
+      if (cached.length === 0) {
+        setDupChecked(false);
+        setCheckedOffline(false);
+        return;
+      }
+      const dups: DuplicateMatch[] = cached
+        .filter((f) => f.id !== excludeFactoryId)
+        .map((f) => ({
+          id: f.id,
+          factory_code: f.factory_code,
+          registered_name: f.registered_name,
+          distance_m: clientHaversineMeters(lat, lng, f.gps_lat, f.gps_lng),
+        }))
+        .filter((d) => d.distance_m <= duplicateRadiusM)
+        .sort((a, b) => a.distance_m - b.distance_m);
+      setDuplicates(dups);
+      setDupChecked(true);
+      setCheckedOffline(true);
+      onDuplicatesChange(dups);
+    } catch {
+      setDupChecked(false);
+      setCheckedOffline(false);
+    }
+  }
 
   async function runDuplicateCheck(lat: number, lng: number) {
     setCheckingDup(true);
+    setCheckedOffline(false);
     try {
+      if (!navigator.onLine) {
+        await runOfflineDuplicateFallback(lat, lng);
+        return;
+      }
       const res = await fetch("/api/agent/check-duplicate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lat, lng, radiusM: 50 }),
+        body: JSON.stringify({ lat, lng, radiusM: duplicateRadiusM }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        await runOfflineDuplicateFallback(lat, lng);
+        return;
+      }
       const json = (await res.json()) as { duplicates?: DuplicateMatch[] };
-      const dups = json.duplicates ?? [];
+      const dups = (json.duplicates ?? []).filter((d) => d.id !== excludeFactoryId);
       setDuplicates(dups);
       setDupChecked(true);
       onDuplicatesChange(dups);
     } catch {
-      setDupChecked(false);
+      await runOfflineDuplicateFallback(lat, lng);
     } finally {
       setCheckingDup(false);
     }
@@ -136,8 +180,8 @@ export function GPSLock({
     await runDuplicateCheck(lat, lng);
   }
 
-  const accMeta = value ? getAccuracyMeta(value.accuracyM) : null;
-  const accuracyOk = value && value.accuracyM <= MAX_GPS_ACCURACY_M;
+  const accMeta = value ? getAccuracyMeta(value.accuracyM, maxAccuracyM) : null;
+  const accuracyOk = value && value.accuracyM <= maxAccuracyM;
   const osmEmbedUrl = value
     ? `https://www.openstreetmap.org/export/embed.html?bbox=${(value.lng - 0.004).toFixed(5)},${(value.lat - 0.0025).toFixed(5)},${(value.lng + 0.004).toFixed(5)},${(value.lat + 0.0025).toFixed(5)}&layer=mapnik&marker=${value.lat},${value.lng}`
     : null;
@@ -173,7 +217,7 @@ export function GPSLock({
               Geospatial Anti-Fraud Lock
             </div>
             <div className="text-[11px] text-slate-500">
-              Required accuracy ≤ ±{MAX_GPS_ACCURACY_M}m • PostGIS 50m duplicate guard
+              Required accuracy ≤ ±{maxAccuracyM}m • PostGIS {duplicateRadiusM}m duplicate guard
             </div>
           </div>
         </div>
@@ -238,7 +282,7 @@ export function GPSLock({
                 <div className="space-y-1">
                   <div className="flex justify-between text-[10px] font-medium text-slate-500">
                     <span>Signal Confidence</span>
-                    <span>Limit: ±{MAX_GPS_ACCURACY_M}m</span>
+                    <span>Limit: ±{maxAccuracyM}m</span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
                     <div
@@ -254,22 +298,24 @@ export function GPSLock({
                 {checkingDup ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
                     <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                    Checking 50m radius for duplicates...
+                    Checking {duplicateRadiusM}m radius for duplicates...
                   </span>
                 ) : duplicates.length > 0 ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
                     <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                    Duplicate conflict inside 50m radius
+                    Duplicate conflict inside {duplicateRadiusM}m radius
                   </span>
                 ) : dupChecked ? (
                   <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Unique gate — no factories within 50m
+                    {checkedOffline
+                      ? `Unique gate (checked against offline cluster pack)`
+                      : `Unique gate — no factories within ${duplicateRadiusM}m`}
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
                     <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-                    Offline: 50m check runs on server sync
+                    Offline: {duplicateRadiusM}m check runs on server sync
                   </span>
                 )}
 
@@ -310,7 +356,7 @@ export function GPSLock({
           >
             <ShieldAlert className="h-4.5 w-4.5 shrink-0 mt-0.5 text-rose-700" aria-hidden="true" />
             <div>
-              <strong className="block font-bold">Submission Blocked — Existing Factory Within 50m</strong>
+              <strong className="block font-bold">Submission Blocked — Existing Factory Within {duplicateRadiusM}m</strong>
               <span>
                 {duplicates[0].factory_code} ({duplicates[0].registered_name}) is recorded{" "}
                 <strong>{duplicates[0].distance_m}m</strong> from this pin. Walk to the exact gate of a new factory and re-lock GPS.
@@ -326,7 +372,7 @@ export function GPSLock({
           >
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
             <span>
-              Accuracy <strong>±{value.accuracyM}m</strong> exceeds the ±{MAX_GPS_ACCURACY_M}m verification threshold. Step outdoors into open sky and tap <strong>Re-lock GPS</strong>.
+              Accuracy <strong>±{value.accuracyM}m</strong> exceeds the ±{maxAccuracyM}m verification threshold. Step outdoors into open sky and tap <strong>Re-lock GPS</strong>.
             </span>
           </div>
         )}

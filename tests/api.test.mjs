@@ -44,7 +44,12 @@ describe("Strict Auth Mode (default without Supabase keys)", () => {
 
   it("redirects all protected portals to /login", async () => {
     for (const p of [
+      "/agent",
       "/agent/intake",
+      "/agent/submissions",
+      "/agent/radar",
+      "/agent/inspections",
+      "/agent/profile",
       "/admin",
       "/admin/roles",
       "/admin/users",
@@ -827,5 +832,164 @@ describe("End-to-End Business Logic (ENABLE_DEMO_MODE=true)", () => {
       await fetch(`${base}/api/admin/audit-logs?targetType=billing`, { headers: { Cookie: adminCookie } })
     ).json();
     assert.ok(billLogs.logs.some((l) => l.action === "billing.wallet_adjusted"));
+  });
+
+  it("serves Field Agent dashboard, submissions revision, nearby radar, inspections, OCR auto-fill & profile", async () => {
+    // 1. Dashboard requires agent/admin auth
+    const anonDash = await fetch(`${base}/api/agent/dashboard`);
+    assert.equal(anonDash.status, 401);
+    const vendorDash = await fetch(`${base}/api/agent/dashboard`, { headers: { Cookie: vendorCookie } });
+    assert.equal(vendorDash.status, 401);
+
+    const dashRes = await fetch(`${base}/api/agent/dashboard`, { headers: { Cookie: agentCookie } });
+    assert.equal(dashRes.status, 200);
+    const dashJson = await dashRes.json();
+    assert.equal(dashJson.ok, true);
+    assert.equal(dashJson.dashboard.rates.inspection_payout_bdt, 1500);
+    assert.ok(dashJson.dashboard.actionNeeded.revisions.some((r) => r.id === "fac-00013"));
+    assert.ok(dashJson.dashboard.actionNeeded.inspections.some((i) => i.id === "insp-demo-1"));
+
+    // 2. My Submissions & Fix-and-Resubmit on rejected factory fac-00013
+    const subRes = await fetch(`${base}/api/agent/submissions`, { headers: { Cookie: agentCookie } });
+    assert.equal(subRes.status, 200);
+    const subJson = await subRes.json();
+    assert.ok(subJson.factories.some((f) => f.id === "fac-00013" && f.status === "rejected"));
+
+    const revRes = await fetch(`${base}/api/agent/submissions/fac-00013`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({
+        registered_name: "Gazipur Stitch & Wash Ltd.",
+        entity_classification: "Direct Manufacturer (Own Factory)",
+        primary_sector: "Knitwear & RMG",
+        industrial_cluster: "Gazipur (Konabari / Sreepur)",
+        physical_address: "Plot 44, Joydebpur Road, Gazipur 1700",
+        workforce_size: "250 - 500",
+        gps_lat: 23.9721,
+        gps_lng: 90.3418,
+        gps_accuracy_m: 14,
+        core_products: "Cotton polo shirts, pique knitwear, enzyme washed tees",
+        export_status: "Mixed Export & Domestic",
+        export_markets: ["EU (Germany / Netherlands / France)"],
+        moq_lead_time: "800 pcs • 35 days",
+        monthly_capacity: "120,000 pcs/month",
+        certifications: ["OEKO-TEX Standard 100"],
+        machinery_observed: "95 Juki sewing machines, 2 washing drums, 14 circular knitters",
+        raw_materials: "24/1 combed cotton yarn, reactive dyes",
+        vendor_needs: ["Boiler & Steam Efficiency"],
+        power_roof_profile: "900 kW REB + 25,000 sq ft tin roof",
+        whatsapp_opt_in: "Yes",
+        commercial_contact: { name: "Rakibul Islam", designation: "Commercial Manager", phone: "+8801718445511" },
+        procurement_contact: { name: "Shohag Mia", designation: "Procurement Officer", phone: "+8801718445599" },
+        evidence_paths: [{ evidence_type: "gate_photo", storage_path: "UIX-00013/gate-fixed.jpg" }],
+      }),
+    });
+    assert.equal(revRes.status, 200);
+    const revJson = await revRes.json();
+    assert.equal(revJson.factory.status, "pending_audit");
+    assert.equal(revJson.factory.revision_count, 1);
+
+    // 3. Nearby Factory & Re-Verification Radar
+    const radarRes = await fetch(`${base}/api/agent/nearby`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({ lat: 23.9845, lng: 90.3312, radiusM: 5000 }),
+    });
+    assert.equal(radarRes.status, 200);
+    const radarJson = await radarRes.json();
+    assert.ok(radarJson.count >= 2);
+    assert.ok(radarJson.factories.some((f) => f.factory_code === "UIX-00014" && f.needs_refresh_flag));
+
+    // 4. Assigned Live Inspection: check-in -> complete -> idempotent BDT bonus payout
+    const inspList = await (await fetch(`${base}/api/agent/inspections`, { headers: { Cookie: agentCookie } })).json();
+    assert.ok(inspList.inspections.some((i) => i.id === "insp-demo-1"));
+
+    const checkInRes = await fetch(`${base}/api/agent/inspections/insp-demo-1`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({ action: "check_in", lat: 23.798, lng: 90.268, accuracyM: 12 }),
+    });
+    assert.equal(checkInRes.status, 200);
+    assert.equal((await checkInRes.json()).inspection.status, "in_progress");
+
+    const completeRes = await fetch(`${base}/api/agent/inspections/insp-demo-1`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({
+        action: "complete",
+        reportSummary: "Active DESMA injection line verified running; LWG Gold cert inspected on wall and valid.",
+        reportChecklist: [
+          { key: "machinery_active", label: "Active Machinery Lines Confirmed", result: "pass" },
+        ],
+        reportPhotos: [],
+      }),
+    });
+    assert.equal(completeRes.status, 200);
+    const completeJson = await completeRes.json();
+    assert.equal(completeJson.inspection.status, "completed");
+    assert.equal(completeJson.bonusCreditedBdt, 1500);
+
+    // Repeating complete must NOT double-credit bonus
+    const completeAgain = await fetch(`${base}/api/agent/inspections/insp-demo-1`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({
+        action: "complete",
+        reportSummary: "Active DESMA injection line verified running; LWG Gold cert inspected on wall and valid.",
+        reportChecklist: [],
+        reportPhotos: [],
+      }),
+    });
+    assert.equal(completeAgain.status, 200);
+    assert.equal((await completeAgain.json()).bonusCreditedBdt, 0);
+
+    // 5. Visiting card AI OCR Auto-Fill (Demo fallback)
+    const ocrRes = await fetch(`${base}/api/agent/ocr-card`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({
+        imageBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==",
+        mimeType: "image/jpeg",
+        photoType: "visiting_card",
+        factoryNameHint: "Apex Test Mill",
+      }),
+    });
+    assert.equal(ocrRes.status, 200);
+    const ocrJson = await ocrRes.json();
+    assert.equal(ocrJson.ok, true);
+    assert.ok(ocrJson.suggestion.phone);
+
+    // 6. Agent Profile payout update + ignores role escalation
+    const profRes = await fetch(`${base}/api/agent/profile`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: agentCookie },
+      body: JSON.stringify({
+        payout_method: "nagad",
+        payout_account: "+8801711990011",
+        daily_visit_target: 7,
+        role: "admin",
+      }),
+    });
+    assert.equal(profRes.status, 200);
+    const profJson = await profRes.json();
+    assert.equal(profJson.profile.payout_method, "nagad");
+    assert.equal(profJson.profile.payout_account, "+8801711990011");
+    assert.equal(profJson.profile.daily_visit_target, 7);
+    assert.equal(profJson.profile.role, "agent");
+
+    // 7. Admin settings updates inspection_payout_bdt
+    const setBonus = await fetch(`${base}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ inspection_payout_bdt: 2000 }),
+    });
+    assert.equal(setBonus.status, 200);
+    assert.equal((await setBonus.json()).settings.inspection_payout_bdt, 2000);
+
+    await fetch(`${base}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ inspection_payout_bdt: 1500 }),
+    });
   });
 });

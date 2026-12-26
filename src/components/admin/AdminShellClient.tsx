@@ -262,7 +262,7 @@ export function AdminShellClient({
                 Portal Preview
               </div>
               {[
-                { href: "/agent/intake", label: "Field Agent PWA", icon: Smartphone },
+                { href: "/agent", label: "Field Agent PWA", icon: Smartphone },
                 { href: "/vendor/search", label: "B2B Vendor Portal", icon: Building2 },
                 { href: "/buyer/discover", label: "Global Buyer Portal", icon: Globe2 },
               ].map((link) => (

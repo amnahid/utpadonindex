@@ -10,9 +10,11 @@ import {
   RefreshCw,
   FlaskConical,
   HardDrive,
+  Sparkles,
 } from "lucide-react";
 import { watermarkImageFile, formatDhakaTimestamp } from "@/lib/pwa/watermark";
 import type { DraftPhoto, DraftPhotoType } from "@/lib/pwa/db";
+import type { OcrCardSuggestion } from "@/types/domain";
 import { ModalDialog } from "@/components/ui/ModalDialog";
 
 const SLOT_META: Array<{
@@ -136,6 +138,7 @@ export function CameraCapture({
   gpsAccuracyM,
   photos,
   onChange,
+  onOcrSuggestion,
 }: {
   factoryName: string;
   agentCode: string;
@@ -144,10 +147,55 @@ export function CameraCapture({
   gpsAccuracyM: number | null;
   photos: Array<DraftPhoto & { previewUrl?: string }>;
   onChange: (next: Array<DraftPhoto & { previewUrl?: string }>) => void;
+  onOcrSuggestion?: (suggestion: OcrCardSuggestion) => void;
 }) {
   const [processingType, setProcessingType] = React.useState<DraftPhotoType | null>(null);
+  const [ocrBusyType, setOcrBusyType] = React.useState<DraftPhotoType | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [previewItem, setPreviewItem] = React.useState<(DraftPhoto & { previewUrl?: string; label: string }) | null>(null);
+
+  async function handleExtractOcr(photo: DraftPhoto & { previewUrl?: string }) {
+    if (!onOcrSuggestion || (photo.evidence_type !== "visiting_card" && photo.evidence_type !== "gate_photo")) {
+      return;
+    }
+    setOcrBusyType(photo.evidence_type);
+    setError(null);
+    try {
+      let dataUrl = photo.previewUrl;
+      if (!dataUrl) {
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error("Could not read photo."));
+          reader.readAsDataURL(photo.blob);
+        });
+      }
+      const res = await fetch("/api/agent/ocr-card", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          mimeType: photo.mimeType || "image/jpeg",
+          photoType: photo.evidence_type,
+          factoryNameHint: factoryName,
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        suggestion?: OcrCardSuggestion;
+        message?: string;
+      };
+      if (!res.ok || !json.ok || !json.suggestion) {
+        setError(json.message || "AI OCR extraction failed.");
+        return;
+      }
+      onOcrSuggestion(json.suggestion);
+    } catch {
+      setError("Network error running AI OCR extraction.");
+    } finally {
+      setOcrBusyType(null);
+    }
+  }
 
   const totalBytes = photos.reduce((sum, p) => sum + p.sizeBytes, 0);
   const requiredDone = SLOT_META.filter(
@@ -314,6 +362,25 @@ export function CameraCapture({
                         />
                       </label>
                     </div>
+                    {onOcrSuggestion &&
+                      (slot.type === "visiting_card" || slot.type === "gate_photo") && (
+                        <button
+                          type="button"
+                          disabled={ocrBusyType === slot.type}
+                          onClick={() => void handleExtractOcr(existing)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 cursor-pointer disabled:opacity-60"
+                        >
+                          <Sparkles
+                            className={`h-3.5 w-3.5 ${ocrBusyType === slot.type ? "animate-spin" : ""}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {ocrBusyType === slot.type
+                              ? "Reading photo..."
+                              : "Auto-Fill from Photo (AI OCR)"}
+                          </span>
+                        </button>
+                      )}
                   </div>
                 ) : (
                   <div className="flex flex-col gap-2 flex-1">

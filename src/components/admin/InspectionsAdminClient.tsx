@@ -391,6 +391,37 @@ export function InspectionsAdminClient({
                     <strong className="text-slate-900">Checklist:</strong> {ins.checklist_notes}
                   </div>
                 )}
+                {ins.report_summary && (
+                  <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <strong className="text-emerald-950">Agent Field Report</strong>
+                      {typeof ins.checkin_distance_m === "number" && (
+                        <span className="font-mono text-[10px] font-bold text-emerald-800 bg-white border border-emerald-200 rounded px-1.5 py-0.5">
+                          GPS Check-In: {ins.checkin_distance_m}m
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-emerald-900">{ins.report_summary}</p>
+                    {ins.report_checklist && ins.report_checklist.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {ins.report_checklist.map((item) => (
+                          <span
+                            key={item.key}
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                              item.result === "pass"
+                                ? "bg-emerald-700 text-white"
+                                : item.result === "flag"
+                                ? "bg-rose-600 text-white"
+                                : "bg-slate-200 text-slate-700"
+                            }`}
+                          >
+                            {item.result.toUpperCase()}: {item.label}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))

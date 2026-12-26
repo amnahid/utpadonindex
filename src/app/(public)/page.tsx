@@ -301,7 +301,7 @@ export default async function HomePage() {
           </div>
           <div className="flex flex-wrap gap-5">
             <Link href="/pricing" className="hover:text-white">Pricing</Link>
-            <Link href="/agent/intake" className="hover:text-white">Field Agent PWA</Link>
+            <Link href="/agent" className="hover:text-white">Field Agent PWA</Link>
             <Link href="/admin" className="hover:text-white">Super Admin</Link>
             <Link href="/vendor/search" className="hover:text-white">Vendor Portal</Link>
             <Link href="/buyer/rfq-match" className="hover:text-white">AI RFQ Matcher</Link>

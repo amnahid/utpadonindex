@@ -6,7 +6,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 const Schema = z.object({
   factoryCode: z.string().min(3).max(40),
-  fileType: z.enum(["gate_photo", "floor_photo", "visiting_card", "certificate"]),
+  fileType: z.enum(["gate_photo", "floor_photo", "visiting_card", "certificate", "inspection_photo"]),
 });
 
 /**

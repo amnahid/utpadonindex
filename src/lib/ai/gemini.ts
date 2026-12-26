@@ -8,6 +8,7 @@ import {
 import type {
   AiExtractedJson,
   Factory,
+  OcrCardSuggestion,
   RfqRequirements,
 } from "@/types/domain";
 import { CERTIFICATIONS, SECTORS } from "@/types/domain";
@@ -377,5 +378,92 @@ export async function parseWhatsAppRefreshReply(
     new_certifications: newCerts,
     summary_english: `Factory confirmed status "${status.replace(/_/g, " ")}"${vendorNeeds.length ? ` and requested ${vendorNeeds.join(", ")}` : ""}.`,
     confidence: 0.88,
+  };
+}
+
+const OcrCardSchema = z.object({
+  factory_name: z.string().optional(),
+  physical_address: z.string().optional(),
+  contact_name: z.string().optional(),
+  designation: z.string().optional(),
+  phone: z.string().optional(),
+  email: z.string().optional(),
+  website: z.string().optional(),
+  confidence: z.number().min(0).max(1).default(0.85),
+  raw_note: z.string().optional(),
+});
+
+export async function extractCardOrSignboardOcr(params: {
+  imageBase64: string;
+  mimeType: string;
+  photoType: "visiting_card" | "gate_photo";
+  factoryNameHint?: string;
+}): Promise<OcrCardSuggestion> {
+  const ai = getGeminiClient();
+
+  if (ai) {
+    try {
+      const cleanBase64 = params.imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, "");
+      const instruction =
+        params.photoType === "gate_photo"
+          ? "Extract the factory registered name, physical gate address, website/phone if visible from this factory gate signboard photo in Bangladesh. Return JSON only with keys: factory_name, physical_address, phone, website, confidence (0-1), raw_note."
+          : "Extract structured contact and factory information from this business visiting card photo in Bangladesh. Normalize phone numbers to +880 format when possible. Return JSON only with keys: factory_name, physical_address, contact_name, designation, phone, email, website, confidence (0-1), raw_note.";
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [
+          instruction,
+          {
+            inlineData: {
+              mimeType: params.mimeType || "image/jpeg",
+              data: cleanBase64,
+            },
+          },
+        ],
+        config: { responseMimeType: "application/json" },
+      });
+
+      const parsed = OcrCardSchema.parse(extractJsonObject(response.text ?? "{}"));
+      return {
+        photo_type: params.photoType,
+        ...parsed,
+        model: "gemini-2.5-flash",
+      };
+    } catch (err) {
+      console.warn("[gemini] OCR card extraction fallback:", err);
+    }
+  }
+
+  // Deterministic high-signal fallback for Demo Mode / missing GEMINI_API_KEY
+  const cleanName = params.factoryNameHint?.trim() || "Dhaka Knit Composite Ltd.";
+  const slug = cleanName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "")
+    .slice(0, 18);
+
+  if (params.photoType === "gate_photo") {
+    return {
+      photo_type: "gate_photo",
+      factory_name: cleanName,
+      physical_address: "Plot 27, Konabari BSCIC Industrial Estate, Gazipur 1700",
+      website: `https://${slug || "factory"}.com.bd`,
+      confidence: 0.91,
+      model: "demo-ocr-fallback",
+      raw_note: "Simulated signboard OCR (set GEMINI_API_KEY for live Vision extraction).",
+    };
+  }
+
+  return {
+    photo_type: "visiting_card",
+    factory_name: cleanName,
+    physical_address: "Plot 27, Konabari BSCIC Industrial Estate, Gazipur 1700",
+    contact_name: "Mahmud Hasan",
+    designation: "AGM Merchandising & Exports",
+    phone: "+8801715889944",
+    email: `exports@${slug || "factory"}.com.bd`,
+    website: `https://${slug || "factory"}.com.bd`,
+    confidence: 0.93,
+    model: "demo-ocr-fallback",
+    raw_note: "Simulated visiting card OCR (set GEMINI_API_KEY for live Vision extraction).",
   };
 }

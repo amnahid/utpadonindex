@@ -31,7 +31,10 @@ import type {
   AdminUnlockRow,
   AdminUserRecord,
   AdminWalletRow,
+  AgentDashboardData,
+  AgentNavCounts,
   AgentPayout,
+  AgentRevisionFactory,
   ContactPurpose,
   ContactUnlockRecord,
   CreditTransaction,
@@ -39,8 +42,12 @@ import type {
   Factory,
   FactoryWithContacts,
   GroupedTaxonomies,
+  InspectionChecklistItem,
+  InspectionReportPhoto,
   InspectionRequest,
   InspectionStatus,
+  NearbyFactoryItem,
+  PayoutMethod,
   PermissionKey,
   PlatformSettings,
   Profile,
@@ -567,6 +574,7 @@ export async function auditFactoryDecision(params: {
         .from("agent_payouts")
         .select("id")
         .eq("factory_id", updated.id)
+        .eq("payout_type", "factory_visit")
         .maybeSingle();
 
       if (!existingPayout) {
@@ -574,6 +582,7 @@ export async function auditFactoryDecision(params: {
         await supabase.from("agent_payouts").insert({
           agent_id: updated.submitted_by,
           factory_id: updated.id,
+          payout_type: "factory_visit",
           amount_bdt: settings.agent_payout_bdt,
           status: "pending",
           phone_audit_required: phoneAuditRequired,
@@ -601,7 +610,9 @@ export async function auditFactoryDecision(params: {
     factory.last_verified_at = new Date().toISOString();
     factory.next_refresh_due_at = new Date(Date.now() + refreshMs).toISOString();
 
-    const existsPayout = store.payouts.some((p) => p.factory_id === factory.id);
+    const existsPayout = store.payouts.some(
+      (p) => p.factory_id === factory.id && (p.payout_type ?? "factory_visit") === "factory_visit"
+    );
     if (!existsPayout) {
       const approvedCount = store.payouts.length + 1;
       const sampleStep =
@@ -618,6 +629,8 @@ export async function auditFactoryDecision(params: {
         factory_id: factory.id,
         factory_code: factory.factory_code,
         factory_name: factory.registered_name,
+        payout_type: "factory_visit",
+        inspection_id: null,
         amount_bdt: settings.agent_payout_bdt,
         status: "pending",
         phone_audit_required: phoneAuditRequired,
@@ -946,7 +959,7 @@ export async function listInspections(buyerId?: string): Promise<InspectionReque
     const supabase = createSupabaseAdminClient();
     let q = supabase
       .from("inspection_requests")
-      .select("*, factories(factory_code, registered_name, industrial_cluster)")
+      .select("*, factories(factory_code, registered_name, industrial_cluster, physical_address, gps_lat, gps_lng)")
       .order("created_at", { ascending: false });
     if (buyerId) q = q.eq("buyer_id", buyerId);
     const { data } = await q;
@@ -977,18 +990,37 @@ export async function listInspections(buyerId?: string): Promise<InspectionReque
       }
     }
 
-    return rows.map((row) => {
+    const results: InspectionRequest[] = [];
+    for (const row of rows) {
       const f = row.factories as {
         factory_code?: string;
         registered_name?: string;
         industrial_cluster?: string;
+        physical_address?: string | null;
+        gps_lat?: number | null;
+        gps_lng?: number | null;
       } | null;
       const buyer = typeof row.buyer_id === "string" ? profileMap.get(row.buyer_id) : undefined;
       const agent =
         typeof row.assigned_agent_id === "string"
           ? profileMap.get(row.assigned_agent_id)
           : undefined;
-      return {
+      const rawPhotos = Array.isArray(row.report_photos)
+        ? (row.report_photos as InspectionReportPhoto[])
+        : [];
+      const reportPhotos: InspectionReportPhoto[] = [];
+      for (const photo of rawPhotos) {
+        const objectPath = String(photo.storage_path || "").replace(/^uix-evidence-raw\//, "");
+        let previewUrl = photo.preview_url;
+        if (!previewUrl && objectPath) {
+          const { data: signed } = await supabase.storage
+            .from("uix-evidence-raw")
+            .createSignedUrl(objectPath, 3600);
+          previewUrl = signed?.signedUrl;
+        }
+        reportPhotos.push({ ...photo, preview_url: previewUrl });
+      }
+      results.push({
         ...(row as unknown as InspectionRequest),
         buyer_name: buyer?.full_name,
         buyer_company: buyer?.company_name ?? null,
@@ -996,9 +1028,17 @@ export async function listInspections(buyerId?: string): Promise<InspectionReque
         assigned_agent_code: agent?.agent_code ?? null,
         factory_code: f?.factory_code,
         factory_name: f?.registered_name,
+        factory_address: f?.physical_address ?? null,
+        factory_gps_lat: f?.gps_lat ?? null,
+        factory_gps_lng: f?.gps_lng ?? null,
         industrial_cluster: f?.industrial_cluster,
-      };
-    });
+        report_checklist: Array.isArray(row.report_checklist)
+          ? (row.report_checklist as InspectionChecklistItem[])
+          : [],
+        report_photos: reportPhotos,
+      });
+    }
+    return results;
   }
   if (!isDemoModeEnabled()) return [];
   const store = getDemoStore();
@@ -1017,7 +1057,12 @@ export async function listInspections(buyerId?: string): Promise<InspectionReque
       assigned_agent_code: agent?.agent_code ?? ins.assigned_agent_code ?? null,
       factory_code: factory?.factory_code ?? ins.factory_code,
       factory_name: factory?.registered_name ?? ins.factory_name,
+      factory_address: factory?.physical_address ?? ins.factory_address ?? null,
+      factory_gps_lat: factory?.gps_lat ?? ins.factory_gps_lat ?? null,
+      factory_gps_lng: factory?.gps_lng ?? ins.factory_gps_lng ?? null,
       industrial_cluster: factory?.industrial_cluster ?? ins.industrial_cluster,
+      report_checklist: ins.report_checklist ?? [],
+      report_photos: ins.report_photos ?? [],
     };
   });
 }
@@ -3195,6 +3240,7 @@ export async function resetContactCooldown(contactId: string): Promise<
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   agent_payout_bdt: AGENT_PAYOUT_PER_VISIT_BDT,
+  inspection_payout_bdt: 1500,
   vendor_spam_cap_30d: VENDOR_SPAM_CAP_30D,
   max_gps_accuracy_m: 150,
   duplicate_radius_m: 50,
@@ -3220,6 +3266,9 @@ export async function getPlatformSettings(): Promise<PlatformSettings> {
       }
       return {
         agent_payout_bdt: Number(data.agent_payout_bdt ?? DEFAULT_PLATFORM_SETTINGS.agent_payout_bdt),
+        inspection_payout_bdt: Number(
+          data.inspection_payout_bdt ?? DEFAULT_PLATFORM_SETTINGS.inspection_payout_bdt
+        ),
         vendor_spam_cap_30d: Number(data.vendor_spam_cap_30d ?? DEFAULT_PLATFORM_SETTINGS.vendor_spam_cap_30d),
         max_gps_accuracy_m: Number(data.max_gps_accuracy_m ?? DEFAULT_PLATFORM_SETTINGS.max_gps_accuracy_m),
         duplicate_radius_m: Number(data.duplicate_radius_m ?? DEFAULT_PLATFORM_SETTINGS.duplicate_radius_m),
@@ -3250,6 +3299,7 @@ export async function updatePlatformSettings(
   const now = new Date().toISOString();
   const next: PlatformSettings = {
     agent_payout_bdt: patch.agent_payout_bdt ?? current.agent_payout_bdt,
+    inspection_payout_bdt: patch.inspection_payout_bdt ?? current.inspection_payout_bdt,
     vendor_spam_cap_30d: patch.vendor_spam_cap_30d ?? current.vendor_spam_cap_30d,
     max_gps_accuracy_m: patch.max_gps_accuracy_m ?? current.max_gps_accuracy_m,
     duplicate_radius_m: patch.duplicate_radius_m ?? current.duplicate_radius_m,
@@ -3288,6 +3338,9 @@ export async function updatePlatformSettings(
       ok: true,
       settings: {
         agent_payout_bdt: Number(data.agent_payout_bdt),
+        inspection_payout_bdt: Number(
+          data.inspection_payout_bdt ?? DEFAULT_PLATFORM_SETTINGS.inspection_payout_bdt
+        ),
         vendor_spam_cap_30d: Number(data.vendor_spam_cap_30d),
         max_gps_accuracy_m: Number(data.max_gps_accuracy_m),
         duplicate_radius_m: Number(data.duplicate_radius_m),
@@ -3722,5 +3775,1038 @@ export async function adminAdjustUserWallet(params: {
     balance: wallet.balance,
     subscription_tier: wallet.subscription_tier,
     subscription_expires_at: wallet.subscription_expires_at,
+  };
+}
+
+// =============================================================================
+// FIELD AGENT CONSOLE: DASHBOARD, SUBMISSIONS, RADAR, INSPECTIONS & PROFILE
+// =============================================================================
+
+export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c);
+}
+
+function dhakaDateKey(iso: string): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date(iso));
+}
+
+function computeStreakDays(isoDates: string[]): number {
+  const days = new Set(isoDates.map((d) => dhakaDateKey(d)));
+  if (days.size === 0) return 0;
+  let streak = 0;
+  const cursor = new Date();
+  for (let i = 0; i < 60; i++) {
+    const key = dhakaDateKey(cursor.toISOString());
+    if (days.has(key)) {
+      streak++;
+    } else if (i > 0) {
+      break;
+    }
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+
+export async function getAgentProfile(userId: string): Promise<Profile | null> {
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { data } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
+    if (!data) return null;
+    return data as Profile;
+  }
+  if (!isDemoModeEnabled()) return null;
+  const store = getDemoStore();
+  return store.profiles.find((p) => p.id === userId) ?? null;
+}
+
+export async function updateAgentProfile(
+  userId: string,
+  patch: {
+    full_name?: string;
+    phone?: string | null;
+    primary_cluster?: string | null;
+    payout_method?: PayoutMethod | null;
+    payout_account?: string | null;
+    payout_account_name?: string | null;
+    daily_visit_target?: number;
+  }
+): Promise<{ ok: true; profile: Profile } | { ok: false; status: number; message: string }> {
+  // Strictly whitelist mutable self-service fields (never role, is_active, or agent_code)
+  const safePatch: Record<string, unknown> = {};
+  if (patch.full_name !== undefined) safePatch.full_name = patch.full_name.trim();
+  if (patch.phone !== undefined) safePatch.phone = patch.phone ? patch.phone.trim() : null;
+  if (patch.primary_cluster !== undefined)
+    safePatch.primary_cluster = patch.primary_cluster ? patch.primary_cluster.trim() : null;
+  if (patch.payout_method !== undefined) safePatch.payout_method = patch.payout_method ?? null;
+  if (patch.payout_account !== undefined)
+    safePatch.payout_account = patch.payout_account ? patch.payout_account.trim() : null;
+  if (patch.payout_account_name !== undefined)
+    safePatch.payout_account_name = patch.payout_account_name
+      ? patch.payout_account_name.trim()
+      : null;
+  if (patch.daily_visit_target !== undefined)
+    safePatch.daily_visit_target = Math.max(1, Math.min(50, Math.round(patch.daily_visit_target)));
+
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { data, error } = await supabase
+      .from("profiles")
+      .update(safePatch)
+      .eq("id", userId)
+      .select("*")
+      .single();
+    if (error || !data) {
+      return { ok: false, status: 500, message: error?.message || "Could not update profile." };
+    }
+    return { ok: true, profile: data as Profile };
+  }
+
+  if (!isDemoModeEnabled()) {
+    return { ok: false, status: 503, message: "Database is not configured." };
+  }
+
+  const store = getDemoStore();
+  const profile = store.profiles.find((p) => p.id === userId);
+  if (!profile) {
+    return { ok: false, status: 404, message: "Profile not found." };
+  }
+  Object.assign(profile, safePatch);
+  return { ok: true, profile: { ...profile } };
+}
+
+export async function getAgentNavCounts(agentId: string): Promise<AgentNavCounts> {
+  if (isSupabaseAdminConfigured()) {
+    try {
+      const supabase = createSupabaseAdminClient();
+      const [inspRes, revRes, heldRes] = await Promise.all([
+        supabase
+          .from("inspection_requests")
+          .select("*", { count: "exact", head: true })
+          .eq("assigned_agent_id", agentId)
+          .in("status", ["assigned", "in_progress"]),
+        supabase
+          .from("factories")
+          .select("*", { count: "exact", head: true })
+          .eq("submitted_by", agentId)
+          .in("status", ["rejected", "needs_refresh"]),
+        supabase
+          .from("agent_payouts")
+          .select("*", { count: "exact", head: true })
+          .eq("agent_id", agentId)
+          .eq("status", "held"),
+      ]);
+      return {
+        openInspections: inspRes.count ?? 0,
+        actionNeededSubmissions: revRes.count ?? 0,
+        heldPayouts: heldRes.count ?? 0,
+      };
+    } catch {
+      return { openInspections: 0, actionNeededSubmissions: 0, heldPayouts: 0 };
+    }
+  }
+  if (!isDemoModeEnabled()) {
+    return { openInspections: 0, actionNeededSubmissions: 0, heldPayouts: 0 };
+  }
+  const store = getDemoStore();
+  return {
+    openInspections: store.inspections.filter(
+      (i) => i.assigned_agent_id === agentId && (i.status === "assigned" || i.status === "in_progress")
+    ).length,
+    actionNeededSubmissions: store.factories.filter(
+      (f) =>
+        f.submitted_by === agentId && (f.status === "rejected" || f.status === "needs_refresh")
+    ).length,
+    heldPayouts: store.payouts.filter((p) => p.agent_id === agentId && p.status === "held").length,
+  };
+}
+
+export async function listAgentSubmissions(agentId: string): Promise<{
+  factories: FactoryWithContacts[];
+  proposals: TaxonomyOption[];
+}> {
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const [{ data: fRows }, { data: taxRows }] = await Promise.all([
+      supabase
+        .from("factories")
+        .select("*")
+        .eq("submitted_by", agentId)
+        .order("updated_at", { ascending: false }),
+      supabase
+        .from("taxonomy_options")
+        .select("*")
+        .eq("proposed_by", agentId)
+        .order("created_at", { ascending: false }),
+    ]);
+    const factories = (fRows ?? []) as Factory[];
+    const factoryIds = factories.map((f) => f.id);
+    const { data: contactRows } =
+      factoryIds.length > 0
+        ? await supabase.from("factory_contacts").select("*").in("factory_id", factoryIds)
+        : { data: [] as Array<Record<string, unknown>> };
+    const { data: evRows } =
+      factoryIds.length > 0
+        ? await supabase.from("factory_evidence").select("*").in("factory_id", factoryIds)
+        : { data: [] as Array<Record<string, unknown>> };
+
+    const hydrated: FactoryWithContacts[] = factories.map((f) => ({
+      ...f,
+      contacts: (contactRows ?? [])
+        .filter((c) => c.factory_id === f.id)
+        .map((c) => ({
+          id: String(c.id),
+          factory_id: String(c.factory_id),
+          purpose: c.purpose as ContactPurpose,
+          full_name: String(c.full_name),
+          designation: (c.designation as string | null) ?? null,
+          phone_display: String(c.phone_e164),
+          email_display: (c.email as string | null) ?? null,
+          is_whatsapp_active: Boolean(c.is_whatsapp_active),
+          unlock_count_30d: Number(c.unlock_count_30d ?? 0),
+          is_unlocked: true,
+          in_cooldown: false,
+        })),
+      evidence: (evRows ?? [])
+        .filter((ev) => ev.factory_id === f.id)
+        .map((ev) => ({
+          id: String(ev.id),
+          factory_id: String(ev.factory_id),
+          evidence_type: ev.evidence_type as "gate_photo" | "floor_photo" | "visiting_card" | "certificate",
+          storage_path: String(ev.storage_path),
+          ocr_raw_text: (ev.ocr_raw_text as string | null) ?? null,
+          captured_at: String(ev.captured_at),
+        })),
+    }));
+
+    return { factories: hydrated, proposals: (taxRows ?? []) as TaxonomyOption[] };
+  }
+
+  if (!isDemoModeEnabled()) {
+    return { factories: [], proposals: [] };
+  }
+
+  const store = getDemoStore();
+  const mine = store.factories
+    .filter((f) => f.submitted_by === agentId)
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
+    .map((f) => hydrateFactory(store, f, agentId, "admin", true));
+  const proposals = store.taxonomyOptions
+    .filter((t) => t.proposed_by === agentId)
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+
+  return { factories: mine, proposals };
+}
+
+export async function getAgentFactoryForRevision(
+  factoryId: string,
+  agentId: string,
+  isAdmin = false
+): Promise<AgentRevisionFactory | null> {
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { data: f } = await supabase
+      .from("factories")
+      .select("*")
+      .eq("id", factoryId)
+      .maybeSingle();
+    if (!f) return null;
+    const allowed =
+      isAdmin ||
+      (f.submitted_by === agentId &&
+        (f.status === "rejected" || f.status === "needs_refresh")) ||
+      f.status === "needs_refresh";
+    if (!allowed) return null;
+    const { data: contacts } = await supabase
+      .from("factory_contacts")
+      .select("*")
+      .eq("factory_id", factoryId);
+    const comm = (contacts ?? []).find((c) => c.purpose === "commercial_export");
+    const proc = (contacts ?? []).find((c) => c.purpose === "procurement_vendor");
+    return {
+      id: f.id,
+      factory_code: f.factory_code,
+      registered_name: f.registered_name,
+      entity_classification: f.entity_classification,
+      primary_sector: f.primary_sector,
+      industrial_cluster: f.industrial_cluster,
+      physical_address: f.physical_address ?? "",
+      workforce_size: f.workforce_size ?? "250 - 500",
+      website_or_fb: f.website_or_fb ?? "",
+      gps_lat: f.gps_lat,
+      gps_lng: f.gps_lng,
+      gps_accuracy_m: f.gps_accuracy_m,
+      core_products: f.core_products,
+      export_status: f.export_status ?? "Direct Exporter (80%+)",
+      export_markets: f.export_markets ?? [],
+      moq_lead_time: f.moq_lead_time ?? "",
+      monthly_capacity: f.monthly_capacity ?? "",
+      certifications: f.certifications ?? [],
+      machinery_observed: f.machinery_observed ?? "",
+      raw_materials: f.raw_materials ?? "",
+      vendor_needs: f.vendor_needs ?? [],
+      power_roof_profile: f.power_roof_profile ?? "",
+      whatsapp_opt_in: f.whatsapp_opt_in === "Yes" ? "Yes" : "No",
+      status: f.status,
+      audit_notes: f.audit_notes ?? null,
+      revision_count: Number(f.revision_count ?? 0),
+      commercial_contact: {
+        name: comm?.full_name ?? "",
+        designation: comm?.designation ?? "Head of Merchandising",
+        phone: comm?.phone_e164 ?? "+8801",
+        email: comm?.email ?? "",
+      },
+      procurement_contact: {
+        name: proc?.full_name ?? "",
+        designation: proc?.designation ?? "Procurement Manager",
+        phone: proc?.phone_e164 ?? "+8801",
+        email: proc?.email ?? "",
+      },
+    };
+  }
+
+  if (!isDemoModeEnabled()) return null;
+  const store = getDemoStore();
+  const f = store.factories.find((x) => x.id === factoryId);
+  if (!f) return null;
+  const allowed =
+    isAdmin ||
+    (f.submitted_by === agentId && (f.status === "rejected" || f.status === "needs_refresh")) ||
+    f.status === "needs_refresh";
+  if (!allowed) return null;
+
+  const comm = store.contacts.find(
+    (c) => c.factory_id === factoryId && c.purpose === "commercial_export"
+  );
+  const proc = store.contacts.find(
+    (c) => c.factory_id === factoryId && c.purpose === "procurement_vendor"
+  );
+
+  return {
+    id: f.id,
+    factory_code: f.factory_code,
+    registered_name: f.registered_name,
+    entity_classification: f.entity_classification,
+    primary_sector: f.primary_sector,
+    industrial_cluster: f.industrial_cluster,
+    physical_address: f.physical_address ?? "",
+    workforce_size: f.workforce_size ?? "250 - 500",
+    website_or_fb: f.website_or_fb ?? "",
+    gps_lat: f.gps_lat,
+    gps_lng: f.gps_lng,
+    gps_accuracy_m: f.gps_accuracy_m,
+    core_products: f.core_products,
+    export_status: f.export_status ?? "Direct Exporter (80%+)",
+    export_markets: [...f.export_markets],
+    moq_lead_time: f.moq_lead_time ?? "",
+    monthly_capacity: f.monthly_capacity ?? "",
+    certifications: [...f.certifications],
+    machinery_observed: f.machinery_observed ?? "",
+    raw_materials: f.raw_materials ?? "",
+    vendor_needs: [...f.vendor_needs],
+    power_roof_profile: f.power_roof_profile ?? "",
+    whatsapp_opt_in: f.whatsapp_opt_in === "Yes" ? "Yes" : "No",
+    status: f.status,
+    audit_notes: f.audit_notes ?? null,
+    revision_count: f.revision_count ?? 0,
+    commercial_contact: {
+      name: comm?.full_name ?? "",
+      designation: comm?.designation ?? "Head of Merchandising",
+      phone: comm?.phone_e164 ?? "+8801",
+      email: comm?.email ?? "",
+    },
+    procurement_contact: {
+      name: proc?.full_name ?? "",
+      designation: proc?.designation ?? "Procurement Manager",
+      phone: proc?.phone_e164 ?? "+8801",
+      email: proc?.email ?? "",
+    },
+  };
+}
+
+export async function resubmitAgentFactory(
+  factoryId: string,
+  input: SubmitFactoryInput,
+  isAdmin = false
+): Promise<{ ok: true; factory: Factory } | { ok: false; status: number; message: string }> {
+  const settings = await getPlatformSettings();
+  if (input.gps_accuracy_m > settings.max_gps_accuracy_m) {
+    return {
+      ok: false,
+      status: 422,
+      message: `GPS accuracy (±${Math.round(input.gps_accuracy_m)}m) exceeds the ${settings.max_gps_accuracy_m}m limit.`,
+    };
+  }
+
+  const now = new Date().toISOString();
+  const refreshDue = new Date(
+    Date.now() + settings.whatsapp_refresh_days * 86400 * 1000
+  ).toISOString();
+
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { data: existing } = await supabase
+      .from("factories")
+      .select("*")
+      .eq("id", factoryId)
+      .maybeSingle();
+    if (!existing) return { ok: false, status: 404, message: "Factory not found." };
+    const allowed =
+      isAdmin ||
+      (existing.submitted_by === input.submitted_by.id &&
+        (existing.status === "rejected" || existing.status === "needs_refresh")) ||
+      existing.status === "needs_refresh";
+    if (!allowed) {
+      return {
+        ok: false,
+        status: 403,
+        message: "Only rejected or needs_refresh factories can be resubmitted.",
+      };
+    }
+
+    const nextRevision = Number(existing.revision_count ?? 0) + 1;
+    const { data: updated, error } = await supabase
+      .from("factories")
+      .update({
+        registered_name: input.registered_name,
+        entity_classification: input.entity_classification,
+        primary_sector: input.primary_sector,
+        industrial_cluster: input.industrial_cluster,
+        physical_address: input.physical_address,
+        workforce_size: input.workforce_size,
+        website_or_fb: input.website_or_fb || null,
+        gps_lat: input.gps_lat,
+        gps_lng: input.gps_lng,
+        gps_accuracy_m: Math.round(input.gps_accuracy_m),
+        core_products: input.core_products,
+        export_status: input.export_status,
+        export_markets: input.export_markets,
+        moq_lead_time: input.moq_lead_time,
+        monthly_capacity: input.monthly_capacity,
+        certifications: input.certifications,
+        machinery_observed: input.machinery_observed || null,
+        raw_materials: input.raw_materials || null,
+        vendor_needs: input.vendor_needs,
+        power_roof_profile: input.power_roof_profile || null,
+        whatsapp_opt_in: input.whatsapp_opt_in,
+        status: "pending_audit",
+        revision_count: nextRevision,
+        last_resubmitted_at: now,
+        last_verified_at: now,
+        next_refresh_due_at: refreshDue,
+        submitted_by: input.submitted_by.id,
+        updated_at: now,
+      })
+      .eq("id", factoryId)
+      .select("*")
+      .single();
+
+    if (error || !updated) {
+      return { ok: false, status: 500, message: error?.message || "Resubmission failed." };
+    }
+
+    // Update commercial & procurement contacts
+    for (const [purpose, c] of [
+      ["commercial_export", input.commercial_contact],
+      ["procurement_vendor", input.procurement_contact],
+    ] as const) {
+      const { data: cRow } = await supabase
+        .from("factory_contacts")
+        .select("id")
+        .eq("factory_id", factoryId)
+        .eq("purpose", purpose)
+        .maybeSingle();
+      if (cRow) {
+        await supabase
+          .from("factory_contacts")
+          .update({
+            full_name: c.name,
+            designation: c.designation,
+            phone_e164: c.phone,
+            email: c.email || null,
+          })
+          .eq("id", cRow.id);
+      } else {
+        await supabase.from("factory_contacts").insert({
+          factory_id: factoryId,
+          purpose,
+          full_name: c.name,
+          designation: c.designation,
+          phone_e164: c.phone,
+          email: c.email || null,
+          is_whatsapp_active: input.whatsapp_opt_in === "Yes",
+        });
+      }
+    }
+
+    if (input.evidence_paths.length > 0) {
+      await supabase.from("factory_evidence").insert(
+        input.evidence_paths.map((ep) => ({
+          factory_id: factoryId,
+          evidence_type: ep.evidence_type,
+          storage_path: ep.storage_path,
+          captured_at: now,
+        }))
+      );
+    }
+
+    return { ok: true, factory: updated as Factory };
+  }
+
+  if (!isDemoModeEnabled()) {
+    return { ok: false, status: 503, message: "Database is not configured." };
+  }
+
+  const store = getDemoStore();
+  const factory = store.factories.find((f) => f.id === factoryId);
+  if (!factory) return { ok: false, status: 404, message: "Factory not found." };
+  const allowed =
+    isAdmin ||
+    (factory.submitted_by === input.submitted_by.id &&
+      (factory.status === "rejected" || factory.status === "needs_refresh")) ||
+    factory.status === "needs_refresh";
+  if (!allowed) {
+    return {
+      ok: false,
+      status: 403,
+      message: "Only rejected or needs_refresh factories can be resubmitted.",
+    };
+  }
+
+  Object.assign(factory, {
+    registered_name: input.registered_name,
+    entity_classification: input.entity_classification,
+    primary_sector: input.primary_sector,
+    industrial_cluster: input.industrial_cluster,
+    physical_address: input.physical_address,
+    workforce_size: input.workforce_size,
+    website_or_fb: input.website_or_fb || null,
+    gps_lat: input.gps_lat,
+    gps_lng: input.gps_lng,
+    gps_accuracy_m: Math.round(input.gps_accuracy_m),
+    core_products: input.core_products,
+    export_status: input.export_status,
+    export_markets: input.export_markets,
+    moq_lead_time: input.moq_lead_time,
+    monthly_capacity: input.monthly_capacity,
+    certifications: input.certifications,
+    machinery_observed: input.machinery_observed || null,
+    raw_materials: input.raw_materials || null,
+    vendor_needs: input.vendor_needs,
+    power_roof_profile: input.power_roof_profile || null,
+    whatsapp_opt_in: input.whatsapp_opt_in,
+    status: "pending_audit" as VerificationStatus,
+    revision_count: (factory.revision_count ?? 0) + 1,
+    last_resubmitted_at: now,
+    last_verified_at: now,
+    next_refresh_due_at: refreshDue,
+    submitted_by: input.submitted_by.id,
+    updated_at: now,
+  });
+
+  const comm = store.contacts.find(
+    (c) => c.factory_id === factoryId && c.purpose === "commercial_export"
+  );
+  if (comm) {
+    comm.full_name = input.commercial_contact.name;
+    comm.designation = input.commercial_contact.designation;
+    comm.phone_e164 = input.commercial_contact.phone;
+    comm.email = input.commercial_contact.email || null;
+  }
+  const proc = store.contacts.find(
+    (c) => c.factory_id === factoryId && c.purpose === "procurement_vendor"
+  );
+  if (proc) {
+    proc.full_name = input.procurement_contact.name;
+    proc.designation = input.procurement_contact.designation;
+    proc.phone_e164 = input.procurement_contact.phone;
+    proc.email = input.procurement_contact.email || null;
+  }
+
+  for (const ep of input.evidence_paths) {
+    store.evidence.push({
+      id: `ev-rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      factory_id: factoryId,
+      evidence_type: ep.evidence_type,
+      storage_path: ep.storage_path,
+      preview_url: buildEvidenceSvgDataUri({
+        factoryCode: factory.factory_code,
+        factoryName: factory.registered_name,
+        evidenceType: ep.evidence_type,
+        gpsLat: input.gps_lat,
+        gpsLng: input.gps_lng,
+        accuracyM: Math.round(input.gps_accuracy_m),
+        agentCode: input.submitted_by.agent_code ?? "UIX-AGT-04",
+        capturedAt: now,
+        accentNote: `Revision #${factory.revision_count}`,
+      }),
+      ocr_raw_text: null,
+      captured_at: now,
+    });
+  }
+
+  return { ok: true, factory };
+}
+
+export async function findNearbyFactoriesForAgent(params: {
+  lat?: number;
+  lng?: number;
+  radiusM?: number;
+  cluster?: string;
+  refreshOnly?: boolean;
+  limit?: number;
+}): Promise<NearbyFactoryItem[]> {
+  const radiusM = Math.max(100, Math.min(25000, params.radiusM ?? 2000));
+  const limit = Math.max(1, Math.min(100, params.limit ?? 40));
+  const nowMs = Date.now();
+
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    if (typeof params.lat === "number" && typeof params.lng === "number") {
+      const { data, error } = await supabase.rpc("find_nearby_factories_for_agent", {
+        p_lat: params.lat,
+        p_lng: params.lng,
+        p_radius_m: radiusM,
+        p_limit: limit,
+      });
+      if (!error && Array.isArray(data)) {
+        const items: NearbyFactoryItem[] = data.map((row: Record<string, unknown>) => {
+          const due = String(row.next_refresh_due_at ?? new Date().toISOString());
+          const st = row.status as VerificationStatus;
+          return {
+            id: String(row.id),
+            factory_code: String(row.factory_code),
+            registered_name: String(row.registered_name),
+            primary_sector: String(row.primary_sector),
+            industrial_cluster: String(row.industrial_cluster),
+            physical_address: (row.physical_address as string | null) ?? null,
+            status: st,
+            gps_lat: (row.gps_lat as number | null) ?? null,
+            gps_lng: (row.gps_lng as number | null) ?? null,
+            last_verified_at: String(row.last_verified_at ?? new Date().toISOString()),
+            next_refresh_due_at: due,
+            distance_m: typeof row.distance_m === "number" ? row.distance_m : null,
+            needs_refresh_flag: st === "needs_refresh" || new Date(due).getTime() <= nowMs,
+          };
+        });
+        return params.refreshOnly ? items.filter((i) => i.needs_refresh_flag) : items;
+      }
+    }
+
+    let q = supabase
+      .from("factories")
+      .select(
+        "id, factory_code, registered_name, primary_sector, industrial_cluster, physical_address, status, gps_lat, gps_lng, last_verified_at, next_refresh_due_at"
+      )
+      .order("last_verified_at", { ascending: true })
+      .limit(limit);
+    if (params.cluster) q = q.eq("industrial_cluster", params.cluster);
+    const { data } = await q;
+    const items: NearbyFactoryItem[] = (data ?? []).map((row) => {
+      const dist =
+        typeof params.lat === "number" &&
+        typeof params.lng === "number" &&
+        typeof row.gps_lat === "number" &&
+        typeof row.gps_lng === "number"
+          ? haversineMeters(params.lat, params.lng, row.gps_lat, row.gps_lng)
+          : null;
+      const due = String(row.next_refresh_due_at ?? new Date().toISOString());
+      const st = row.status as VerificationStatus;
+      return {
+        id: row.id,
+        factory_code: row.factory_code,
+        registered_name: row.registered_name,
+        primary_sector: row.primary_sector,
+        industrial_cluster: row.industrial_cluster,
+        physical_address: row.physical_address ?? null,
+        status: st,
+        gps_lat: row.gps_lat ?? null,
+        gps_lng: row.gps_lng ?? null,
+        last_verified_at: row.last_verified_at,
+        next_refresh_due_at: due,
+        distance_m: dist,
+        needs_refresh_flag: st === "needs_refresh" || new Date(due).getTime() <= nowMs,
+      };
+    });
+    return params.refreshOnly ? items.filter((i) => i.needs_refresh_flag) : items;
+  }
+
+  if (!isDemoModeEnabled()) return [];
+  const store = getDemoStore();
+  let items: NearbyFactoryItem[] = store.factories.map((f) => {
+    const dist =
+      typeof params.lat === "number" &&
+      typeof params.lng === "number" &&
+      typeof f.gps_lat === "number" &&
+      typeof f.gps_lng === "number"
+        ? haversineMeters(params.lat, params.lng, f.gps_lat, f.gps_lng)
+        : null;
+    const due = f.next_refresh_due_at;
+    return {
+      id: f.id,
+      factory_code: f.factory_code,
+      registered_name: f.registered_name,
+      primary_sector: f.primary_sector,
+      industrial_cluster: f.industrial_cluster,
+      physical_address: f.physical_address,
+      status: f.status,
+      gps_lat: f.gps_lat,
+      gps_lng: f.gps_lng,
+      last_verified_at: f.last_verified_at,
+      next_refresh_due_at: due,
+      distance_m: dist,
+      needs_refresh_flag: f.status === "needs_refresh" || new Date(due).getTime() <= nowMs,
+    };
+  });
+
+  if (params.cluster) {
+    items = items.filter((i) => i.industrial_cluster === params.cluster);
+  }
+  if (typeof params.lat === "number" && typeof params.lng === "number" && !params.cluster) {
+    items = items.filter((i) => i.distance_m !== null && i.distance_m <= radiusM);
+  }
+  if (params.refreshOnly) {
+    items = items.filter((i) => i.needs_refresh_flag);
+  }
+  items.sort((a, b) => (a.distance_m ?? 9999999) - (b.distance_m ?? 9999999));
+  return items.slice(0, limit);
+}
+
+export async function listAgentInspections(agentId: string): Promise<InspectionRequest[]> {
+  const all = await listInspections();
+  return all.filter((ins) => ins.assigned_agent_id === agentId);
+}
+
+export async function updateAgentInspection(params: {
+  inspectionId: string;
+  agent: Profile;
+  action: "check_in" | "complete";
+  lat?: number;
+  lng?: number;
+  accuracyM?: number;
+  reportSummary?: string;
+  reportChecklist?: InspectionChecklistItem[];
+  reportPhotos?: InspectionReportPhoto[];
+  reportUrl?: string | null;
+}): Promise<
+  | { ok: true; inspection: InspectionRequest; bonusCreditedBdt?: number }
+  | { ok: false; status: number; message: string }
+> {
+  const settings = await getPlatformSettings();
+  const now = new Date().toISOString();
+  const isAdmin = params.agent.role === "admin";
+
+  if (isSupabaseAdminConfigured()) {
+    const supabase = createSupabaseAdminClient();
+    const { data: existing } = await supabase
+      .from("inspection_requests")
+      .select("*, factories(factory_code, registered_name, industrial_cluster, physical_address, gps_lat, gps_lng)")
+      .eq("id", params.inspectionId)
+      .maybeSingle();
+
+    if (!existing) return { ok: false, status: 404, message: "Inspection not found." };
+    if (!isAdmin && existing.assigned_agent_id !== params.agent.id) {
+      return { ok: false, status: 403, message: "This inspection is not assigned to you." };
+    }
+
+    const factoryInfo = existing.factories as {
+      factory_code?: string;
+      registered_name?: string;
+      industrial_cluster?: string;
+      physical_address?: string | null;
+      gps_lat?: number | null;
+      gps_lng?: number | null;
+    } | null;
+
+    if (params.action === "check_in") {
+      const dist =
+        typeof params.lat === "number" &&
+        typeof params.lng === "number" &&
+        typeof factoryInfo?.gps_lat === "number" &&
+        typeof factoryInfo?.gps_lng === "number"
+          ? haversineMeters(params.lat, params.lng, factoryInfo.gps_lat, factoryInfo.gps_lng)
+          : null;
+
+      const { error } = await supabase
+        .from("inspection_requests")
+        .update({
+          status: "in_progress",
+          checkin_lat: params.lat ?? null,
+          checkin_lng: params.lng ?? null,
+          checkin_accuracy_m: params.accuracyM ? Math.round(params.accuracyM) : null,
+          checkin_distance_m: dist,
+          checked_in_at: now,
+          updated_at: now,
+        })
+        .eq("id", params.inspectionId);
+
+      if (error) return { ok: false, status: 500, message: error.message };
+      const all = await listInspections();
+      const updated = all.find((i) => i.id === params.inspectionId);
+      return { ok: true, inspection: updated! };
+    }
+
+    // Complete inspection & idempotently credit BDT bonus
+    if (!params.reportSummary || params.reportSummary.trim().length < 10) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Provide an inspector summary (at least 10 characters) before completing.",
+      };
+    }
+
+    const { error } = await supabase
+      .from("inspection_requests")
+      .update({
+        status: "completed",
+        report_summary: params.reportSummary.trim(),
+        report_checklist: params.reportChecklist ?? [],
+        report_photos: params.reportPhotos ?? [],
+        report_url: params.reportUrl ? params.reportUrl.trim() : existing.report_url,
+        completed_at: now,
+        updated_at: now,
+      })
+      .eq("id", params.inspectionId);
+
+    if (error) return { ok: false, status: 500, message: error.message };
+
+    let bonusCreditedBdt = 0;
+    const targetAgentId = (existing.assigned_agent_id as string | null) ?? params.agent.id;
+    const { data: existingBonus } = await supabase
+      .from("agent_payouts")
+      .select("id")
+      .eq("inspection_id", params.inspectionId)
+      .eq("payout_type", "live_inspection")
+      .maybeSingle();
+
+    if (!existingBonus && settings.inspection_payout_bdt > 0) {
+      const { error: payErr } = await supabase.from("agent_payouts").insert({
+        agent_id: targetAgentId,
+        factory_id: existing.factory_id,
+        inspection_id: params.inspectionId,
+        payout_type: "live_inspection",
+        amount_bdt: settings.inspection_payout_bdt,
+        status: "pending",
+        phone_audit_required: false,
+        phone_audit_status: "not_required",
+        phone_audit_notes: `Live inspection bonus for ${factoryInfo?.factory_code ?? existing.factory_id}`,
+      });
+      if (!payErr) bonusCreditedBdt = settings.inspection_payout_bdt;
+    }
+
+    const all = await listInspections();
+    const updated = all.find((i) => i.id === params.inspectionId);
+    return { ok: true, inspection: updated!, bonusCreditedBdt };
+  }
+
+  if (!isDemoModeEnabled()) {
+    return { ok: false, status: 503, message: "Database is not configured." };
+  }
+
+  const store = getDemoStore();
+  const ins = store.inspections.find((i) => i.id === params.inspectionId);
+  if (!ins) return { ok: false, status: 404, message: "Inspection not found." };
+  if (!isAdmin && ins.assigned_agent_id !== params.agent.id) {
+    return { ok: false, status: 403, message: "This inspection is not assigned to you." };
+  }
+
+  const factory = store.factories.find((f) => f.id === ins.factory_id);
+
+  if (params.action === "check_in") {
+    const dist =
+      typeof params.lat === "number" &&
+      typeof params.lng === "number" &&
+      typeof factory?.gps_lat === "number" &&
+      typeof factory?.gps_lng === "number"
+        ? haversineMeters(params.lat, params.lng, factory.gps_lat, factory.gps_lng)
+        : null;
+    ins.status = "in_progress";
+    ins.checkin_lat = params.lat ?? null;
+    ins.checkin_lng = params.lng ?? null;
+    ins.checkin_accuracy_m = params.accuracyM ? Math.round(params.accuracyM) : null;
+    ins.checkin_distance_m = dist;
+    ins.checked_in_at = now;
+    ins.updated_at = now;
+    return {
+      ok: true,
+      inspection: {
+        ...ins,
+        factory_code: factory?.factory_code ?? ins.factory_code,
+        factory_name: factory?.registered_name ?? ins.factory_name,
+        factory_address: factory?.physical_address ?? ins.factory_address ?? null,
+        factory_gps_lat: factory?.gps_lat ?? ins.factory_gps_lat ?? null,
+        factory_gps_lng: factory?.gps_lng ?? ins.factory_gps_lng ?? null,
+      },
+    };
+  }
+
+  if (!params.reportSummary || params.reportSummary.trim().length < 10) {
+    return {
+      ok: false,
+      status: 400,
+      message: "Provide an inspector summary (at least 10 characters) before completing.",
+    };
+  }
+
+  ins.status = "completed";
+  ins.report_summary = params.reportSummary.trim();
+  ins.report_checklist = params.reportChecklist ?? [];
+  ins.report_photos = params.reportPhotos ?? [];
+  if (params.reportUrl) ins.report_url = params.reportUrl.trim();
+  ins.completed_at = now;
+  ins.updated_at = now;
+
+  let bonusCreditedBdt = 0;
+  const targetAgentId = ins.assigned_agent_id ?? params.agent.id;
+  const existsBonus = store.payouts.some(
+    (p) => p.inspection_id === ins.id && p.payout_type === "live_inspection"
+  );
+  if (!existsBonus && settings.inspection_payout_bdt > 0) {
+    const targetAgent = store.profiles.find((p) => p.id === targetAgentId);
+    store.payouts.unshift({
+      id: `pay-insp-${ins.id}`,
+      agent_id: targetAgentId,
+      agent_name: targetAgent?.full_name ?? params.agent.full_name,
+      agent_code: targetAgent?.agent_code ?? params.agent.agent_code ?? undefined,
+      factory_id: ins.factory_id,
+      factory_code: factory?.factory_code ?? ins.factory_code,
+      factory_name: factory?.registered_name ?? ins.factory_name,
+      payout_type: "live_inspection",
+      inspection_id: ins.id,
+      amount_bdt: settings.inspection_payout_bdt,
+      status: "pending",
+      phone_audit_required: false,
+      phone_audit_status: "not_required",
+      phone_audit_notes: `Live inspection bonus for ${factory?.factory_code ?? ins.factory_id}`,
+      paid_at: null,
+      created_at: now,
+    });
+    bonusCreditedBdt = settings.inspection_payout_bdt;
+  }
+
+  return {
+    ok: true,
+    inspection: {
+      ...ins,
+      factory_code: factory?.factory_code ?? ins.factory_code,
+      factory_name: factory?.registered_name ?? ins.factory_name,
+      factory_address: factory?.physical_address ?? ins.factory_address ?? null,
+      factory_gps_lat: factory?.gps_lat ?? ins.factory_gps_lat ?? null,
+      factory_gps_lng: factory?.gps_lng ?? ins.factory_gps_lng ?? null,
+    },
+    bonusCreditedBdt,
+  };
+}
+
+export async function getAgentDashboardData(agentId: string): Promise<AgentDashboardData> {
+  const [profile, settings, submissionsRes, payouts, inspections] = await Promise.all([
+    getAgentProfile(agentId),
+    getPlatformSettings(),
+    listAgentSubmissions(agentId),
+    listPayouts(agentId),
+    listAgentInspections(agentId),
+  ]);
+
+  const factories = submissionsRes.factories;
+  const todayKey = dhakaDateKey(new Date().toISOString());
+  const monthKey = todayKey.slice(0, 7);
+
+  const todaySubmissions = factories.filter((f) => dhakaDateKey(f.created_at) === todayKey).length;
+  const monthSubmissions = factories.filter((f) =>
+    dhakaDateKey(f.created_at).startsWith(monthKey)
+  ).length;
+
+  const statusCounts = {
+    total: factories.length,
+    pending_audit: factories.filter((f) => f.status === "pending_audit").length,
+    approved: factories.filter((f) => f.status === "approved").length,
+    rejected: factories.filter((f) => f.status === "rejected").length,
+    flagged_broker: factories.filter((f) => f.status === "flagged_broker").length,
+    needs_refresh: factories.filter((f) => f.status === "needs_refresh").length,
+  };
+
+  const decided = statusCounts.approved + statusCounts.rejected + statusCounts.flagged_broker;
+  const approvalRatePct = decided > 0 ? Math.round((statusCounts.approved / decided) * 100) : 100;
+
+  const pendingBdt = payouts
+    .filter((p) => p.status === "pending" || p.status === "batched")
+    .reduce((s, p) => s + p.amount_bdt, 0);
+  const heldBdt = payouts
+    .filter((p) => p.status === "held")
+    .reduce((s, p) => s + p.amount_bdt, 0);
+  const paidBdt = payouts
+    .filter((p) => p.status === "paid")
+    .reduce((s, p) => s + p.amount_bdt, 0);
+
+  const fallbackProfile: Profile = profile ?? {
+    id: agentId,
+    role: "agent",
+    full_name: "Field Agent",
+    is_active: true,
+    daily_visit_target: 5,
+    created_at: new Date().toISOString(),
+  };
+
+  return {
+    profile: fallbackProfile,
+    todaySubmissions,
+    monthSubmissions,
+    dailyTarget: fallbackProfile.daily_visit_target ?? 5,
+    streakDays: computeStreakDays(factories.map((f) => f.created_at)),
+    approvalRatePct,
+    statusCounts,
+    earnings: {
+      pendingBdt,
+      heldBdt,
+      paidBdt,
+      approvedVisits: statusCounts.approved,
+      completedInspections: inspections.filter((i) => i.status === "completed").length,
+    },
+    actionNeeded: {
+      inspections: inspections.filter(
+        (i) => i.status === "assigned" || i.status === "in_progress"
+      ),
+      revisions: factories
+        .filter((f) => f.status === "rejected" || f.status === "needs_refresh")
+        .map((f) => ({
+          id: f.id,
+          factory_code: f.factory_code,
+          registered_name: f.registered_name,
+          industrial_cluster: f.industrial_cluster,
+          status: f.status,
+          audit_notes: f.audit_notes,
+          updated_at: f.updated_at,
+        })),
+      heldPayouts: payouts.filter((p) => p.status === "held"),
+    },
+    recentSubmissions: factories.slice(0, 6).map((f) => ({
+      id: f.id,
+      factory_code: f.factory_code,
+      registered_name: f.registered_name,
+      primary_sector: f.primary_sector,
+      industrial_cluster: f.industrial_cluster,
+      status: f.status,
+      broker_risk_score: f.broker_risk_score,
+      created_at: f.created_at,
+      updated_at: f.updated_at,
+    })),
+    rates: {
+      agent_payout_bdt: settings.agent_payout_bdt,
+      inspection_payout_bdt: settings.inspection_payout_bdt,
+      max_gps_accuracy_m: settings.max_gps_accuracy_m,
+      duplicate_radius_m: settings.duplicate_radius_m,
+    },
   };
 }

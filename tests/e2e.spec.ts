@@ -93,6 +93,9 @@ test.describe("Interactive Demo Mode Graphical E2E Flows", () => {
 
     await page.goto(`${base}/login`);
     await page.getByRole("button", { name: "Field Agent PWA" }).click();
+    await expect(page).toHaveURL(/\/agent$/);
+    await expect(page.getByRole("heading", { name: "Field Command Dashboard" })).toBeVisible();
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: "Intake" }).click();
     await expect(page).toHaveURL(/\/agent\/intake/);
     await expect(page.getByRole("heading", { name: "Factory Verification Intake" })).toBeVisible();
 
@@ -225,6 +228,8 @@ test.describe("Interactive Demo Mode Graphical E2E Flows", () => {
     // Agent proposes new sector inside /agent/intake
     await page.goto(`${base}/login`);
     await page.getByRole("button", { name: "Field Agent PWA" }).click();
+    await expect(page).toHaveURL(/\/agent$/);
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: "Intake" }).click();
     await expect(page).toHaveURL(/\/agent\/intake/);
     await page.getByRole("button", { name: "Propose New" }).nth(1).click();
     await expect(page.getByRole("heading", { name: "Propose New Manufacturing Sector" })).toBeVisible();
@@ -484,5 +489,102 @@ test.describe("Interactive Demo Mode Graphical E2E Flows", () => {
 
     await page.getByRole("tab", { name: /Admin Audit Log/ }).click();
     await expect(page.getByText("settings.updated").first()).toBeVisible();
+  });
+
+  test("Field Agent Console: Dashboard, OCR auto-fill, Offline Queue resume, Submissions fix, Radar, Live Inspection bonus & Digital ID", async ({
+    page,
+  }) => {
+    await page.goto(`${base}/login`);
+    await page.getByRole("button", { name: "Field Agent PWA" }).click();
+    await expect(page).toHaveURL(/\/agent$/);
+    await expect(page.getByRole("heading", { name: "Field Command Dashboard" })).toBeVisible();
+
+    const dashOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(dashOverflow).toBe(false);
+
+    // 1. Intake AI OCR auto-fill + Save Draft to Queue -> Resume & Edit
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: "Intake" }).click();
+    await expect(page).toHaveURL(/\/agent\/intake/);
+    await page.getByRole("button", { name: "Fill Sample" }).click();
+    await page.locator('nav[aria-label="Intake progress"]').getByRole("button", { name: /Photos/i }).click();
+    await page.getByRole("button", { name: /Generate Sample Watermarked Capture/i }).first().click();
+    await page.getByRole("button", { name: /Auto-Fill from Photo \(AI OCR\)/i }).first().click();
+    await expect(page.getByText(/AI OCR Extracted/i)).toBeVisible();
+    await page.getByRole("button", { name: "Apply to Identity" }).click();
+    await page.getByRole("button", { name: /Queue Offline/i }).click();
+    await expect(page.getByText(/saved offline to IndexedDB Queue/i)).toBeVisible();
+
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: /Queue/ }).click();
+    await expect(page).toHaveURL(/\/agent\/queue/);
+    await expect(page.getByRole("link", { name: /Resume & Edit/i }).first()).toBeVisible();
+    await page.getByRole("link", { name: /Resume & Edit/i }).first().click();
+    await expect(page).toHaveURL(/\/agent\/intake\?draftId=/);
+    await expect(page.getByText(/Loaded offline draft/i)).toBeVisible();
+
+    // 2. My Submissions: Fix & Resubmit rejected factory UIX-00013
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: /Visits/ }).click();
+    await expect(page).toHaveURL(/\/agent\/submissions/);
+    await expect(page.getByText("UIX-00013")).toBeVisible();
+    await page.getByRole("link", { name: "Fix & Resubmit" }).first().click();
+    await expect(page).toHaveURL(/\/agent\/intake\?reviseId=fac-00013/);
+    await expect(page.getByText(/Fix & Resubmit Mode/i)).toBeVisible();
+    await page.locator('nav[aria-label="Intake progress"]').getByRole("button", { name: /Review/i }).click();
+    await page.locator("#proc-phone").fill("+8801718445599");
+    await page.getByRole("button", { name: /Submit for Audit/i }).click();
+    await expect(page.getByText("Revision Resubmitted for Audit")).toBeVisible();
+
+    // 3. Nearby Radar + Download Offline Cluster Pack
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: "Radar" }).click();
+    await expect(page).toHaveURL(/\/agent\/radar/);
+    await page.getByRole("button", { name: /Desktop \/ QA Location Simulator/i }).click();
+    await page.getByRole("button", { name: "Gazipur Konabari" }).click();
+    await expect(page.getByText(/Centered radar on Gazipur Konabari/i)).toBeVisible();
+    await page.getByRole("button", { name: /Download Offline Cluster Pack/i }).click();
+    await expect(page.getByText(/Downloaded Offline Cluster Pack/i)).toBeVisible();
+
+    // 4. Assigned Live Inspection -> QA Gate Check-In -> Complete Report -> verify Earnings bonus
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: /Inspections/ }).click();
+    await expect(page).toHaveURL(/\/agent\/inspections/);
+    await expect(page.getByText("UIX-00004")).toBeVisible();
+    await page.getByRole("button", { name: "QA Gate Check-In" }).first().click();
+    await expect(page.getByText(/Checked in at UIX-00004/i)).toBeVisible();
+    await page.getByRole("button", { name: "Complete Report" }).first().click();
+    await page.getByRole("button", { name: "Add QA Sample Photo" }).click();
+    await page.locator("#insp-summary").fill("Verified DESMA footwear line running smoothly and LWG Gold certificate valid.");
+    await page.getByRole("button", { name: /Complete & Submit Report/i }).click();
+    await expect(page.getByText(/Live Inspection bonus added to your Earnings ledger/i)).toBeVisible();
+
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: /Earnings/ }).click();
+    await expect(page).toHaveURL(/\/agent\/earnings/);
+    await expect(page.getByText("৳1,500").first()).toBeVisible();
+    await expect(page.getByText("Live Inspection").first()).toBeVisible();
+
+    // 5. Agent Profile & Digital Gate ID modal
+    await page.locator('nav[aria-label="Agent navigation"]').getByRole("link", { name: /ID & Payout/ }).click();
+    await expect(page).toHaveURL(/\/agent\/profile/);
+    await page.locator("#prof-payout-acc").fill("+8801711887766");
+    await page.getByRole("button", { name: /Save Profile & Payout/i }).click();
+    await expect(page.getByText(/Payout account and field preferences saved/i)).toBeVisible();
+    await page.getByRole("button", { name: /Present Full-Screen at Gate/i }).click();
+    await expect(page.getByRole("heading", { name: "Official Field Agent Pass" })).toBeVisible();
+    await page.getByRole("button", { name: "Close dialog" }).click();
+
+    // 6. Verify mobile viewport overflow on Field Command Dashboard
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${base}/agent`);
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    expect(mobileOverflow).toBe(false);
+
+    // 7. Verify Buyer sees the structured inspection report
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base}/login`);
+    await page.getByRole("button", { name: "Global Buyer (USD)" }).click();
+    await expect(page).toHaveURL(/\/buyer\/discover/);
+    await page.goto(`${base}/buyer/inspections`);
+    await expect(page.getByText(/Verified DESMA footwear line running smoothly/i)).toBeVisible();
   });
 });

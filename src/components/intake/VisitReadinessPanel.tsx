@@ -26,12 +26,14 @@ export function VisitReadinessPanel({
   score,
   brokerWarnings,
   lastSavedLabel,
+  payoutBdt = 250,
   onJumpToStep,
 }: {
   items: ReadinessItem[];
   score: number;
   brokerWarnings: string[];
   lastSavedLabel: string | null;
+  payoutBdt?: number;
   onJumpToStep: (step: number) => void;
 }) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -90,7 +92,7 @@ export function VisitReadinessPanel({
             <div className="text-xs font-medium text-emerald-900">Upon Admin Approval</div>
           </div>
         </div>
-        <div className="text-lg font-extrabold text-emerald-950 tabular-nums">৳250</div>
+        <div className="text-lg font-extrabold text-emerald-950 tabular-nums">৳{payoutBdt}</div>
       </div>
 
       {/* Checklist */}
