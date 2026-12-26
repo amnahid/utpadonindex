@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
 
   let { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, is_active")
     .eq("id", user.id)
     .maybeSingle();
 
@@ -73,17 +73,21 @@ export async function GET(request: NextRequest) {
     const admin = createSupabaseAdminClient();
     const { data: adminProfile } = await admin
       .from("profiles")
-      .select("role")
+      .select("role, is_active")
       .eq("id", user.id)
       .maybeSingle();
     profile = adminProfile;
   }
 
-  const role = isValidRole(profile?.role)
-    ? profile.role
-    : isValidRole(user.user_metadata?.role)
-    ? user.user_metadata.role
-    : "vendor";
+  if (profile && profile.is_active === false) {
+    await supabase.auth.signOut();
+    return NextResponse.redirect(`${origin}/login?error=suspended`);
+  }
+
+  const metaRole = user.user_metadata?.role;
+  const safeMetaRole =
+    metaRole === "agent" || metaRole === "vendor" || metaRole === "buyer" ? metaRole : "vendor";
+  const role = isValidRole(profile?.role) ? profile.role : safeMetaRole;
 
   return NextResponse.redirect(`${origin}${getHomePathForRole(role)}`);
 }

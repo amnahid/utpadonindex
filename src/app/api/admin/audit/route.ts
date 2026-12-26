@@ -1,7 +1,11 @@
 import { NextResponse, after, type NextRequest } from "next/server";
 import { z } from "zod";
-import { getCurrentSession } from "@/lib/auth";
-import { auditFactoryDecision, enrichFactoryById } from "@/lib/data/repository";
+import { requirePermission } from "@/lib/auth";
+import {
+  auditFactoryDecision,
+  enrichFactoryById,
+  recordAdminAuditLog,
+} from "@/lib/data/repository";
 
 const Schema = z.object({
   factoryId: z.string().min(2),
@@ -10,9 +14,9 @@ const Schema = z.object({
 });
 
 export async function POST(request: NextRequest) {
-  const session = await getCurrentSession();
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json({ ok: false, message: "Admin authorization required." }, { status: 401 });
+  const auth = await requirePermission("audits.decide");
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, message: auth.message }, { status: auth.status });
   }
 
   const body = await request.json().catch(() => null);
@@ -25,7 +29,17 @@ export async function POST(request: NextRequest) {
     factoryId: parsed.data.factoryId,
     action: parsed.data.action,
     auditNotes: parsed.data.auditNotes,
-    adminId: session.user.id,
+    adminId: auth.session.user.id,
+  });
+
+  await recordAdminAuditLog({
+    actorId: auth.session.user.id,
+    actorName: auth.session.user.full_name,
+    action: `factory.${parsed.data.action}`,
+    targetType: "factory",
+    targetId: updated.id,
+    targetLabel: `${updated.factory_code} • ${updated.registered_name}`,
+    metadata: { audit_notes: parsed.data.auditNotes },
   });
 
   if (parsed.data.action === "approve") {

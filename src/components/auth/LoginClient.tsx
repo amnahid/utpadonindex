@@ -28,6 +28,8 @@ export function LoginClient({
   const [error, setError] = React.useState<string | null>(
     urlError === "unauthorized"
       ? "Your account role does not have permission to access that portal."
+      : urlError === "suspended"
+      ? "Your account has been suspended by an administrator. Contact UtpadonIndex operations for assistance."
       : urlError === "callback_failed"
       ? "Email confirmation link expired or could not be verified. Please sign in again."
       : null
@@ -139,7 +141,7 @@ export function LoginClient({
                 {(
                   [
                     { role: "agent", label: "Field Agent PWA" },
-                    { role: "admin", label: "Admin Audit" },
+                    { role: "admin", label: "Super Admin" },
                     { role: "vendor", label: "B2B Vendor (BDT)" },
                     { role: "buyer", label: "Global Buyer (USD)" },
                   ] as Array<{ role: UserRole; label: string }>

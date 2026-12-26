@@ -52,12 +52,59 @@ export async function middleware(request: NextRequest) {
 
       const { data: profile } = await supabase
         .from("profiles")
-        .select("role")
+        .select("role, is_active")
         .eq("id", user.id)
         .maybeSingle();
 
-      const role = profile?.role ?? (user.user_metadata?.role as string | undefined) ?? "vendor";
-      if (!matched.allowed.includes(role)) {
+      if (profile && profile.is_active === false) {
+        const loginUrl = new URL("/login", request.url);
+        loginUrl.searchParams.set("error", "suspended");
+        return NextResponse.redirect(loginUrl);
+      }
+
+      // Never fall back to user-editable user_metadata.role === "admin"
+      const metaRole = user.user_metadata?.role as string | undefined;
+      const safeMetaRole =
+        metaRole === "agent" || metaRole === "vendor" || metaRole === "buyer" ? metaRole : "vendor";
+      const role = profile?.role ?? safeMetaRole;
+
+      let allowedByAuthz = false;
+      let hasExplicitRoles = false;
+
+      // Check Discord-style RBAC roles if table exists
+      try {
+        const { data: roleRows, error: roleErr } = await supabase
+          .from("user_rbac_roles")
+          .select("role_id, rbac_roles(permissions)")
+          .eq("user_id", user.id);
+
+        if (!roleErr && Array.isArray(roleRows) && roleRows.length > 0) {
+          hasExplicitRoles = true;
+          const perms = new Set<string>();
+          for (const row of roleRows) {
+            const nested = (row as { rbac_roles?: unknown }).rbac_roles;
+            const list = Array.isArray(nested) ? nested : nested ? [nested] : [];
+            for (const r of list) {
+              const rPerms = (r as { permissions?: string[] }).permissions;
+              if (Array.isArray(rPerms)) {
+                for (const p of rPerms) perms.add(p);
+              }
+            }
+          }
+          const isSuper = perms.has("administrator");
+          if (matched.prefix === "/admin") {
+            allowedByAuthz = isSuper || perms.has("admin.access");
+          } else {
+            allowedByAuthz =
+              isSuper || perms.has("portal.preview") || matched.allowed.includes(role);
+          }
+        }
+      } catch {
+        hasExplicitRoles = false;
+      }
+
+      const isAllowed = hasExplicitRoles ? allowedByAuthz : matched.allowed.includes(role);
+      if (!isAllowed) {
         const loginUrl = new URL("/login", request.url);
         loginUrl.searchParams.set("error", "unauthorized");
         loginUrl.searchParams.set("next", pathname);

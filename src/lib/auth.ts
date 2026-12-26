@@ -7,7 +7,15 @@ import {
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getDemoStore } from "@/lib/demo/store";
-import { DEMO_ACCOUNTS, type Profile, type SessionInfo, type UserRole } from "@/types/domain";
+import { resolveUserAuthz, hasPermission } from "@/lib/rbac";
+import {
+  DEMO_ACCOUNTS,
+  type PermissionKey,
+  type Profile,
+  type RbacRole,
+  type SessionInfo,
+  type UserRole,
+} from "@/types/domain";
 
 export const DEMO_ROLE_COOKIE = "uix_demo_role";
 
@@ -75,10 +83,37 @@ export async function getCurrentSession(): Promise<SessionInfo | null> {
             created_at: new Date().toISOString(),
           };
 
+      // Enforce account suspension
+      if (profile.is_active === false) {
+        return null;
+      }
+
+      // Fetch assigned Discord-style RBAC roles (graceful fallback if migration 0006 not yet run)
+      let assignedRoles: RbacRole[] = [];
+      try {
+        const client = isSupabaseAdminConfigured() ? createSupabaseAdminClient() : supabase;
+        const { data: roleRows, error: roleErr } = await client
+          .from("user_rbac_roles")
+          .select("role_id, rbac_roles(*)")
+          .eq("user_id", user.id);
+
+        if (!roleErr && Array.isArray(roleRows)) {
+          assignedRoles = roleRows
+            .map((row) => (row as { rbac_roles?: unknown }).rbac_roles)
+            .flatMap((r) => (Array.isArray(r) ? r : r ? [r] : []))
+            .filter((r): r is RbacRole => Boolean(r && typeof r === "object" && "slug" in r));
+        }
+      } catch {
+        assignedRoles = [];
+      }
+
+      const authz = resolveUserAuthz(profile, assignedRoles);
+
       return {
         user: profile,
         wallet: walletData ?? null,
         isDemoMode: false,
+        authz,
       };
     } catch {
       return null;
@@ -101,13 +136,44 @@ export async function getCurrentSession(): Promise<SessionInfo | null> {
       is_active: true,
       created_at: new Date().toISOString(),
     };
+
+  if (profile.is_active === false) return null;
+
   const wallet = store.wallets.find((w) => w.user_id === profile.id) ?? null;
+  const assignedRoleIds = store.userRoleAssignments
+    .filter((a) => a.user_id === profile.id)
+    .map((a) => a.role_id);
+  const assignedRoles = store.rbacRoles.filter((r) => assignedRoleIds.includes(r.id));
+  const authz = resolveUserAuthz(profile, assignedRoles, {
+    allowAdminBootstrap: assignedRoleIds.length === 0,
+  });
 
   return {
     user: profile,
     wallet,
     isDemoMode: true,
+    authz,
   };
+}
+
+export async function requirePermission(
+  perm: PermissionKey
+): Promise<
+  | { ok: true; session: SessionInfo }
+  | { ok: false; status: 401 | 403; message: string }
+> {
+  const session = await getCurrentSession();
+  if (!session) {
+    return { ok: false, status: 401, message: "Authentication required." };
+  }
+  if (!hasPermission(session.authz, perm)) {
+    return {
+      ok: false,
+      status: 403,
+      message: `Missing required permission: ${perm}`,
+    };
+  }
+  return { ok: true, session };
 }
 
 export function getHomePathForRole(role: UserRole): string {
@@ -115,7 +181,7 @@ export function getHomePathForRole(role: UserRole): string {
     case "agent":
       return "/agent/intake";
     case "admin":
-      return "/admin/audits";
+      return "/admin";
     case "vendor":
       return "/vendor/search";
     case "buyer":

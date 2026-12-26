@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Clock,
   Tag,
+  Edit3,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader } from "@/components/ui/Card";
@@ -44,6 +45,13 @@ export function TaxonomiesClient({ initialOptions }: { initialOptions: TaxonomyO
   const [newDesc, setNewDesc] = React.useState("");
   const [newBrokerRisk, setNewBrokerRisk] = React.useState(false);
   const [creating, setCreating] = React.useState(false);
+
+  // Edit modal state
+  const [editingOpt, setEditingOpt] = React.useState<TaxonomyOption | null>(null);
+  const [editLabel, setEditLabel] = React.useState("");
+  const [editDesc, setEditDesc] = React.useState("");
+  const [editBrokerRisk, setEditBrokerRisk] = React.useState(false);
+  const [savingEdit, setSavingEdit] = React.useState(false);
 
   const pendingProposals = options.filter((o) => o.status === "pending");
   const categoryItems = options.filter((o) => o.category === activeCategory);
@@ -82,6 +90,33 @@ export function TaxonomiesClient({ initialOptions }: { initialOptions: TaxonomyO
       router.refresh();
     }
     setBusyId(null);
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingOpt || editLabel.trim().length < 2) return;
+    setSavingEdit(true);
+    setToast(null);
+    const res = await fetch(`/api/taxonomies/${editingOpt.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "update",
+        label: editLabel.trim(),
+        description: editDesc.trim() || null,
+        is_broker_risk: editingOpt.category === "entity_classification" ? editBrokerRisk : false,
+      }),
+    });
+    const json = (await res.json()) as { ok?: boolean; option?: TaxonomyOption; message?: string };
+    if (!res.ok || !json.ok || !json.option) {
+      setToast({ tone: "err", text: json.message || "Could not update option." });
+    } else {
+      setOptions((prev) => prev.map((item) => (item.id === editingOpt.id ? { ...item, ...json.option! } : item)));
+      setEditingOpt(null);
+      setToast({ tone: "ok", text: `Updated "${json.option.label}".` });
+      router.refresh();
+    }
+    setSavingEdit(false);
   }
 
   async function handleDelete(opt: TaxonomyOption) {
@@ -344,6 +379,21 @@ export function TaxonomiesClient({ initialOptions }: { initialOptions: TaxonomyO
                       )}
                       <Button
                         size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setEditingOpt(item);
+                          setEditLabel(item.label);
+                          setEditDesc(item.description ?? "");
+                          setEditBrokerRisk(item.is_broker_risk);
+                        }}
+                        disabled={busyId !== null}
+                        aria-label={`Edit ${item.label}`}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
                         variant="ghost"
                         onClick={() => handleDelete(item)}
                         disabled={busyId !== null}
@@ -431,6 +481,62 @@ export function TaxonomiesClient({ initialOptions }: { initialOptions: TaxonomyO
             </Button>
           </div>
         </form>
+      </ModalDialog>
+
+      {/* Admin Edit Option Modal */}
+      <ModalDialog
+        open={Boolean(editingOpt)}
+        onClose={() => setEditingOpt(null)}
+        title={`Edit ${editingOpt ? TAXONOMY_CATEGORY_LABELS[editingOpt.category].singular : "Option"}`}
+        description="Update label, description, or broker-risk flag while preserving approval status."
+      >
+        {editingOpt && (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <div>
+              <label htmlFor="edit-tax-label" className="block text-xs font-bold text-slate-700 mb-1">
+                Option Name <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="edit-tax-label"
+                required
+                value={editLabel}
+                onChange={(e) => setEditLabel(e.target.value)}
+                className="w-full min-h-[44px] rounded-xl border border-slate-300 px-3.5 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="edit-tax-desc" className="block text-xs font-bold text-slate-700 mb-1">
+                Notes / Description
+              </label>
+              <textarea
+                id="edit-tax-desc"
+                rows={2}
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm"
+              />
+            </div>
+            {editingOpt.category === "entity_classification" && (
+              <label className="flex items-center gap-2 text-xs font-semibold text-rose-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editBrokerRisk}
+                  onChange={(e) => setEditBrokerRisk(e.target.checked)}
+                  className="accent-rose-600"
+                />
+                Flag this classification as Broker / Trading Risk
+              </label>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEditingOpt(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingEdit}>
+                {savingEdit ? "Saving..." : "Save Option"}
+              </Button>
+            </div>
+          </form>
+        )}
       </ModalDialog>
     </div>
   );

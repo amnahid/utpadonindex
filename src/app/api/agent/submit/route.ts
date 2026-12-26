@@ -5,8 +5,8 @@ import {
   checkNearbyDuplicate,
   createSubmittedFactory,
   enrichFactoryById,
+  getPlatformSettings,
 } from "@/lib/data/repository";
-import { DUPLICATE_RADIUS_M, MAX_GPS_ACCURACY_M } from "@/lib/billing/credits";
 
 const ContactSchema = z.object({
   name: z.string().min(2),
@@ -66,22 +66,23 @@ export async function POST(request: NextRequest) {
   }
 
   const data = parsed.data;
+  const settings = await getPlatformSettings();
 
-  // Anti-fraud guardrail 1: Reject weak GPS accuracy > 150m
-  if (data.gps_accuracy_m > MAX_GPS_ACCURACY_M) {
+  // Anti-fraud guardrail 1: Reject weak GPS accuracy exceeding configured max
+  if (data.gps_accuracy_m > settings.max_gps_accuracy_m) {
     return NextResponse.json(
       {
         ok: false,
         error: "GPS_ACCURACY_TOO_LOW",
-        message: `GPS accuracy (±${Math.round(data.gps_accuracy_m)}m) exceeds the ${MAX_GPS_ACCURACY_M}m verification limit. Move outdoors and re-lock GPS.`,
+        message: `GPS accuracy (±${Math.round(data.gps_accuracy_m)}m) exceeds the ${settings.max_gps_accuracy_m}m verification limit. Move outdoors and re-lock GPS.`,
       },
       { status: 422 }
     );
   }
 
-  // Anti-fraud guardrail 2: PostGIS / Haversine 50m duplicate check
+  // Anti-fraud guardrail 2: PostGIS / Haversine duplicate check
   if (!data.allowDuplicateOverride) {
-    const nearby = await checkNearbyDuplicate(data.gps_lat, data.gps_lng, DUPLICATE_RADIUS_M);
+    const nearby = await checkNearbyDuplicate(data.gps_lat, data.gps_lng, settings.duplicate_radius_m);
     if (nearby.length > 0) {
       return NextResponse.json(
         {

@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getCurrentSession } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
+import { getPlatformSettings, recordAdminAuditLog } from "@/lib/data/repository";
 import { isDemoModeEnabled, isSupabaseAdminConfigured } from "@/lib/supabase/config";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { getDemoStore } from "@/lib/demo/store";
@@ -8,6 +9,8 @@ import { sendWhatsAppRefreshTemplate } from "@/lib/whatsapp/cloud-api";
 export const maxDuration = 60;
 
 async function runRefreshWave() {
+  const settings = await getPlatformSettings();
+  const nextRefreshMs = settings.whatsapp_refresh_days * 86400 * 1000;
   const sent: Array<{ factory_code: string; phone: string; waMessageId: string; simulated: boolean }> = [];
   const nowIso = new Date().toISOString();
 
@@ -49,7 +52,7 @@ async function runRefreshWave() {
 
       await supabase
         .from("factories")
-        .update({ next_refresh_due_at: new Date(Date.now() + 60 * 86400 * 1000).toISOString() })
+        .update({ next_refresh_due_at: new Date(Date.now() + nextRefreshMs).toISOString() })
         .eq("id", f.id);
 
       sent.push({
@@ -99,8 +102,8 @@ async function runRefreshWave() {
       created_at: nowIso,
     });
 
-    // Advance next refresh due date by 60 days after outreach
-    f.next_refresh_due_at = new Date(Date.now() + 60 * 86400 * 1000).toISOString();
+    // Advance next refresh due date by configured interval after outreach
+    f.next_refresh_due_at = new Date(Date.now() + nextRefreshMs).toISOString();
 
     sent.push({
       factory_code: f.factory_code,
@@ -126,12 +129,20 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ ok: true, count: sent.length, sent });
 }
 
-// Allow Admin UI to trigger a manual refresh wave
+// Allow Admin UI (with whatsapp.refresh permission) to trigger a manual refresh wave
 export async function POST() {
-  const session = await getCurrentSession();
-  if (!session || session.user.role !== "admin") {
-    return NextResponse.json({ ok: false, message: "Admin authorization required." }, { status: 401 });
+  const auth = await requirePermission("whatsapp.refresh");
+  if (!auth.ok) {
+    return NextResponse.json({ ok: false, message: auth.message }, { status: auth.status });
   }
   const sent = await runRefreshWave();
+  await recordAdminAuditLog({
+    actorId: auth.session.user.id,
+    actorName: auth.session.user.full_name,
+    action: "whatsapp.refresh_wave",
+    targetType: "whatsapp",
+    targetLabel: `Dispatched ${sent.length} refresh template(s)`,
+    metadata: { count: sent.length },
+  });
   return NextResponse.json({ ok: true, count: sent.length, sent });
 }

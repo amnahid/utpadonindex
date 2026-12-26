@@ -43,7 +43,18 @@ describe("Strict Auth Mode (default without Supabase keys)", () => {
   });
 
   it("redirects all protected portals to /login", async () => {
-    for (const p of ["/agent/intake", "/admin/audits", "/vendor/search", "/buyer/discover"]) {
+    for (const p of [
+      "/agent/intake",
+      "/admin",
+      "/admin/roles",
+      "/admin/users",
+      "/admin/inspections",
+      "/admin/billing",
+      "/admin/settings",
+      "/admin/audits",
+      "/vendor/search",
+      "/buyer/discover",
+    ]) {
       const res = await fetch(`${base}${p}`, { redirect: "manual" });
       assert.equal(res.status, 307, `${p} should redirect unauthenticated user`);
       assert.match(res.headers.get("location") || "", /\/login/);
@@ -392,5 +403,429 @@ describe("End-to-End Business Logic (ENABLE_DEMO_MODE=true)", () => {
     assert.equal(acJson.option.status, "approved");
     const cAfter = await (await fetch(`${base}/api/taxonomies?category=industrial_cluster`, { headers: { Cookie: vendorCookie } })).json();
     assert.ok(cAfter.options.some((o) => o.label === "Bogura Light Engineering Park"));
+  });
+
+  it("serves Executive Overview stats with boolean readiness flags and enforces admin access", async () => {
+    const anon = await fetch(`${base}/api/admin/overview`);
+    assert.equal(anon.status, 401);
+
+    const vendorRes = await fetch(`${base}/api/admin/overview`, { headers: { Cookie: vendorCookie } });
+    assert.equal(vendorRes.status, 403);
+
+    const adminRes = await fetch(`${base}/api/admin/overview`, { headers: { Cookie: adminCookie } });
+    assert.equal(adminRes.status, 200);
+    const json = await adminRes.json();
+    assert.equal(json.ok, true);
+    assert.equal(typeof json.stats.factories.approved, "number");
+    assert.equal(typeof json.stats.readiness.supabase, "boolean");
+    assert.equal(typeof json.stats.readiness.gemini, "boolean");
+    assert.equal(json.stats.readiness.demoMode, true);
+    assert.ok(Array.isArray(json.stats.recentAuditLogs));
+  });
+
+  it("supports Discord-style RBAC role lifecycle, hierarchy locks, and last-Super-Admin protection", async () => {
+    // 1. Non-admin cannot create role
+    const forbiddenCreate = await fetch(`${base}/api/admin/roles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: vendorCookie },
+      body: JSON.stringify({ name: "Sneaky Role", color: "#dc2626", position: 100 }),
+    });
+    assert.equal(forbiddenCreate.status, 403);
+
+    // 2. Super Admin reads seeded hierarchy
+    const listRes = await fetch(`${base}/api/admin/roles`, { headers: { Cookie: adminCookie } });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.ok, true);
+    const superRole = listJson.roles.find((r) => r.slug === "super_admin");
+    assert.ok(superRole, "super_admin role should exist");
+    assert.equal(superRole.position, 1000);
+
+    // 3. Cannot modify or delete system Super Admin role
+    const patchSuper = await fetch(`${base}/api/admin/roles/${superRole.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ permissions: ["admin.access"] }),
+    });
+    assert.equal(patchSuper.status, 403);
+
+    const delSuper = await fetch(`${base}/api/admin/roles/${superRole.id}`, {
+      method: "DELETE",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(delSuper.status, 400);
+
+    // 4. Cannot remove the last active Super Admin from themselves
+    const removeSelf = await fetch(`${base}/api/admin/roles/${superRole.id}/members`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ userId: "11111111-1111-4111-8111-111111111102" }),
+    });
+    assert.equal(removeSelf.status, 409);
+
+    // 5. Create custom role -> update permissions -> reorder -> assign/remove member -> delete
+    const createRes = await fetch(`${base}/api/admin/roles`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        name: "Regional QA Lead",
+        description: "Audits Gazipur factories",
+        color: "#0284c7",
+        position: 350,
+        permissions: ["admin.access", "audits.view"],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    const qaRoleId = createJson.role.id;
+    assert.equal(createJson.role.slug, "regional_qa_lead");
+
+    const patchRes = await fetch(`${base}/api/admin/roles/${qaRoleId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        permissions: ["admin.access", "audits.view", "audits.decide"],
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patchJson = await patchRes.json();
+    assert.ok(patchJson.role.permissions.includes("audits.decide"));
+
+    // Reorder keeping super_admin locked at 1000
+    const nonSuperIds = listJson.roles.filter((r) => r.slug !== "super_admin").map((r) => r.id);
+    const reorderRes = await fetch(`${base}/api/admin/roles/reorder`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ orderedRoleIds: [qaRoleId, ...nonSuperIds] }),
+    });
+    assert.equal(reorderRes.status, 200);
+    const reorderJson = await reorderRes.json();
+    const reorderedSuper = reorderJson.roles.find((r) => r.slug === "super_admin");
+    assert.equal(reorderedSuper.position, 1000);
+    assert.equal(reorderJson.roles[1].id, qaRoleId);
+
+    // Assign & remove member
+    const assignRes = await fetch(`${base}/api/admin/roles/${qaRoleId}/members`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ userId: "11111111-1111-4111-8111-111111111101" }),
+    });
+    assert.equal(assignRes.status, 200);
+
+    const removeRes = await fetch(`${base}/api/admin/roles/${qaRoleId}/members`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ userId: "11111111-1111-4111-8111-111111111101" }),
+    });
+    assert.equal(removeRes.status, 200);
+
+    // Verify audit logs recorded the actions
+    const ovAfter = await (await fetch(`${base}/api/admin/overview`, { headers: { Cookie: adminCookie } })).json();
+    assert.ok(ovAfter.stats.recentAuditLogs.some((l) => l.action === "role.created"));
+
+    // Clean up custom role
+    const delRes = await fetch(`${base}/api/admin/roles/${qaRoleId}`, {
+      method: "DELETE",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(delRes.status, 200);
+  });
+
+  it("manages users, field agents, suspensions, and self-suspension guard", async () => {
+    const vendorDenied = await fetch(`${base}/api/admin/users`, { headers: { Cookie: vendorCookie } });
+    assert.equal(vendorDenied.status, 403);
+
+    const listRes = await fetch(`${base}/api/admin/users`, { headers: { Cookie: adminCookie } });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.ok, true);
+    assert.ok(listJson.users.some((u) => u.role === "agent" && u.agent_stats));
+    const auditorRole = listJson.roles.find((r) => r.slug === "factory_auditor");
+    assert.ok(auditorRole);
+
+    // Self-suspension must be blocked (409)
+    const selfSuspend = await fetch(`${base}/api/admin/users/11111111-1111-4111-8111-111111111102`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ isActive: false }),
+    });
+    assert.equal(selfSuspend.status, 409);
+
+    // Create new Field Agent
+    const createRes = await fetch(`${base}/api/admin/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fullName: "Mehedi Hasan",
+        email: "mehedi.agent@utpadonindex.com",
+        companyName: "Field Ops Narayanganj",
+        phone: "+8801711998877",
+        role: "agent",
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const createJson = await createRes.json();
+    assert.match(createJson.user.agent_code || "", /^UIX-AGT-/);
+    const newUserId = createJson.user.id;
+
+    // Duplicate email rejected (409)
+    const dupRes = await fetch(`${base}/api/admin/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        fullName: "Mehedi Clone",
+        email: "mehedi.agent@utpadonindex.com",
+        role: "agent",
+      }),
+    });
+    assert.equal(dupRes.status, 409);
+
+    // Suspend -> assign Discord role -> reactivate
+    const suspRes = await fetch(`${base}/api/admin/users/${newUserId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ isActive: false }),
+    });
+    assert.equal(suspRes.status, 200);
+    assert.equal((await suspRes.json()).user.is_active, false);
+
+    const reactRes = await fetch(`${base}/api/admin/users/${newUserId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ isActive: true, rbacRoleIds: [auditorRole.id] }),
+    });
+    assert.equal(reactRes.status, 200);
+    const reactJson = await reactRes.json();
+    assert.equal(reactJson.user.is_active, true);
+    assert.ok(reactJson.user.rbac_roles.some((r) => r.slug === "factory_auditor"));
+  });
+
+  it("dispatches and completes $199 live inspections with active agent verification and audit logging", async () => {
+    const vendorDenied = await fetch(`${base}/api/admin/inspections`, { headers: { Cookie: vendorCookie } });
+    assert.equal(vendorDenied.status, 403);
+
+    const listRes = await fetch(`${base}/api/admin/inspections`, { headers: { Cookie: adminCookie } });
+    assert.equal(listRes.status, 200);
+    const listJson = await listRes.json();
+    assert.equal(listJson.ok, true);
+    assert.ok(listJson.activeAgents.length >= 2);
+    const unassigned = listJson.inspections.find((i) => i.id === "insp-demo-2");
+    assert.ok(unassigned, "insp-demo-2 should exist");
+    assert.equal(unassigned.status, "requested");
+
+    // Assign active agent & complete with report URL
+    const targetAgent = listJson.activeAgents[0];
+    const patchRes = await fetch(`${base}/api/admin/inspections/insp-demo-2`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        assignedAgentId: targetAgent.id,
+        status: "completed",
+        reportUrl: "https://reports.utpadonindex.com/insp-demo-2",
+      }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patchJson = await patchRes.json();
+    assert.equal(patchJson.inspection.status, "completed");
+    assert.equal(patchJson.inspection.assigned_agent_id, targetAgent.id);
+    assert.equal(patchJson.inspection.report_url, "https://reports.utpadonindex.com/insp-demo-2");
+
+    const ovAfter = await (await fetch(`${base}/api/admin/overview`, { headers: { Cookie: adminCookie } })).json();
+    assert.ok(ovAfter.stats.recentAuditLogs.some((l) => l.action === "inspection.updated"));
+  });
+
+  it("edits factories, resets contact cooldowns, handles payout overrides, edits taxonomies, and deletes factories", async () => {
+    // 1. Vendor cannot patch factory
+    const vendorDenied = await fetch(`${base}/api/admin/factories/fac-00002`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: vendorCookie },
+      body: JSON.stringify({ audit_notes: "Unauthorized edit" }),
+    });
+    assert.equal(vendorDenied.status, 403);
+
+    // 2. Admin patches factory fields & notes
+    const patchFac = await fetch(`${base}/api/admin/factories/fac-00002`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        audit_notes: "Updated via Phase 3 admin editor.",
+        status: "approved",
+      }),
+    });
+    assert.equal(patchFac.status, 200);
+    const patchFacJson = await patchFac.json();
+    assert.equal(patchFacJson.factory.audit_notes, "Updated via Phase 3 admin editor.");
+
+    // 3. Reset cooldown on cnt-proc-uix-00002 (was 8/8 -> now 0 -> vendor unlock succeeds!)
+    const resetRes = await fetch(`${base}/api/admin/contacts/cnt-proc-uix-00002/reset-cooldown`, {
+      method: "POST",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(resetRes.status, 200);
+    assert.equal((await resetRes.json()).contact.unlock_count_30d, 0);
+
+    const unlockAfterReset = await fetch(`${base}/api/contacts/unlock`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: vendorCookie },
+      body: JSON.stringify({ contactId: "cnt-proc-uix-00002" }),
+    });
+    assert.equal(unlockAfterReset.status, 200);
+
+    // 4. Payout phone audit -> hold -> unhold -> adjust amount
+    const failAudit = await fetch(`${base}/api/admin/payouts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        action: "phone_audit",
+        payoutId: `pay-${createdFactoryCode.toLowerCase()}`,
+        result: "failed",
+        notes: "No answer on first attempt",
+      }),
+    });
+    if (failAudit.status === 200) {
+      assert.equal((await failAudit.json()).payout.status, "held");
+      const unholdRes = await fetch(`${base}/api/admin/payouts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          action: "unhold",
+          payoutId: `pay-${createdFactoryCode.toLowerCase()}`,
+          notes: "Callback confirmed plant gate",
+        }),
+      });
+      assert.equal(unholdRes.status, 200);
+      assert.equal((await unholdRes.json()).payout.status, "pending");
+
+      const adjustRes = await fetch(`${base}/api/admin/payouts`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: adminCookie },
+        body: JSON.stringify({
+          action: "adjust_amount",
+          payoutId: `pay-${createdFactoryCode.toLowerCase()}`,
+          amountBdt: 350,
+          notes: "Bonus for extended floor scan",
+        }),
+      });
+      assert.equal(adjustRes.status, 200);
+      assert.equal((await adjustRes.json()).payout.amount_bdt, 350);
+    }
+
+    // 5. Taxonomy inline update preserves approved status
+    const taxList = await (await fetch(`${base}/api/taxonomies?category=sector`, { headers: { Cookie: adminCookie } })).json();
+    const firstApproved = taxList.options.find((o) => o.status === "approved");
+    assert.ok(firstApproved);
+    const taxPatch = await fetch(`${base}/api/taxonomies/${firstApproved.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        action: "update",
+        label: firstApproved.label,
+        description: "Updated sector description in Phase 3",
+      }),
+    });
+    assert.equal(taxPatch.status, 200);
+    const taxPatchJson = await taxPatch.json();
+    assert.equal(taxPatchJson.option.status, "approved");
+    assert.equal(taxPatchJson.option.description, "Updated sector description in Phase 3");
+
+    // 6. Delete created test factory -> second delete returns 404
+    const delRes = await fetch(`${base}/api/admin/factories/${createdFactoryId}`, {
+      method: "DELETE",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(delRes.status, 200);
+    const delAgain = await fetch(`${base}/api/admin/factories/${createdFactoryId}`, {
+      method: "DELETE",
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(delAgain.status, 404);
+  });
+
+  it("manages billing overview, atomic wallet credit adjustments, platform settings, and filtered audit logs", async () => {
+    // 1. Billing overview RBAC + payload
+    const vendorBill = await fetch(`${base}/api/admin/billing`, { headers: { Cookie: vendorCookie } });
+    assert.equal(vendorBill.status, 403);
+
+    const adminBill = await fetch(`${base}/api/admin/billing`, { headers: { Cookie: adminCookie } });
+    assert.equal(adminBill.status, 200);
+    const billJson = await adminBill.json();
+    assert.equal(billJson.ok, true);
+    assert.equal(typeof billJson.billing.summary.revenueBdt, "number");
+    assert.ok(billJson.billing.wallets.length >= 4);
+
+    // 2. Wallet adjustment grants +10 credits, upgrades tier, rejects negative balance
+    const targetVendorId = "11111111-1111-4111-8111-111111111103";
+    const beforeBal = billJson.billing.wallets.find((w) => w.user_id === targetVendorId).balance;
+
+    const grantRes = await fetch(`${base}/api/admin/billing/adjust`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        userId: targetVendorId,
+        creditsDelta: 10,
+        tier: "vendor_pro_bdt",
+        expiresInDays: 30,
+        description: "Pilot enterprise credit grant",
+      }),
+    });
+    assert.equal(grantRes.status, 200);
+    const grantJson = await grantRes.json();
+    assert.equal(grantJson.balance, beforeBal + 10);
+    assert.equal(grantJson.subscription_tier, "vendor_pro_bdt");
+
+    const negRes = await fetch(`${base}/api/admin/billing/adjust`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({
+        userId: targetVendorId,
+        creditsDelta: -99999,
+        description: "Should fail negative balance guard",
+      }),
+    });
+    assert.equal(negRes.status, 400);
+
+    // 3. Platform settings RBAC, update, and restore default
+    const vendorSet = await fetch(`${base}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: vendorCookie },
+      body: JSON.stringify({ agent_payout_bdt: 999 }),
+    });
+    assert.equal(vendorSet.status, 403);
+
+    const getSet = await (await fetch(`${base}/api/admin/settings`, { headers: { Cookie: adminCookie } })).json();
+    assert.equal(getSet.ok, true);
+    assert.equal(getSet.settings.agent_payout_bdt, 250);
+    assert.equal(typeof getSet.readiness.gemini, "boolean");
+
+    const patchSet = await fetch(`${base}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ agent_payout_bdt: 300 }),
+    });
+    assert.equal(patchSet.status, 200);
+    assert.equal((await patchSet.json()).settings.agent_payout_bdt, 300);
+
+    // Restore default 250
+    await fetch(`${base}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie },
+      body: JSON.stringify({ agent_payout_bdt: 250 }),
+    });
+
+    // 4. Filtered admin audit logs
+    const vendorLogs = await fetch(`${base}/api/admin/audit-logs`, { headers: { Cookie: vendorCookie } });
+    assert.equal(vendorLogs.status, 403);
+
+    const logsRes = await fetch(`${base}/api/admin/audit-logs?targetType=settings`, {
+      headers: { Cookie: adminCookie },
+    });
+    assert.equal(logsRes.status, 200);
+    const logsJson = await logsRes.json();
+    assert.ok(logsJson.logs.some((l) => l.action === "settings.updated"));
+
+    const billLogs = await (
+      await fetch(`${base}/api/admin/audit-logs?targetType=billing`, { headers: { Cookie: adminCookie } })
+    ).json();
+    assert.ok(billLogs.logs.some((l) => l.action === "billing.wallet_adjusted"));
   });
 });

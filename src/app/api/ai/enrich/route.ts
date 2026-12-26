@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { getCurrentSession } from "@/lib/auth";
+import { hasPermission } from "@/lib/rbac";
 import { enrichFactoryById } from "@/lib/data/repository";
 
 export const maxDuration = 60;
@@ -11,7 +12,10 @@ const Schema = z.object({
 
 export async function POST(request: NextRequest) {
   const session = await getCurrentSession();
-  if (!session || (session.user.role !== "admin" && session.user.role !== "agent")) {
+  if (
+    !session ||
+    (session.user.role !== "agent" && !hasPermission(session.authz, "audits.decide"))
+  ) {
     return NextResponse.json({ ok: false, message: "Unauthorized." }, { status: 401 });
   }
 

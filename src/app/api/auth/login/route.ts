@@ -46,28 +46,47 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Fetch user role from public.profiles (with admin client fallback before RLS cookie propagation)
+  // Fetch user role & active status from public.profiles (never trust user_metadata for admin)
   let role: UserRole = "vendor";
+  let isActive = true;
   const { data: profile } = await supabase
     .from("profiles")
-    .select("role")
+    .select("role, is_active")
     .eq("id", data.user.id)
     .maybeSingle();
 
-  if (profile?.role && isValidRole(profile.role)) {
-    role = profile.role;
+  if (profile) {
+    if (isValidRole(profile.role)) role = profile.role;
+    if (profile.is_active === false) isActive = false;
   } else if (isSupabaseAdminConfigured()) {
     const admin = createSupabaseAdminClient();
     const { data: adminProfile } = await admin
       .from("profiles")
-      .select("role")
+      .select("role, is_active")
       .eq("id", data.user.id)
       .maybeSingle();
-    if (adminProfile?.role && isValidRole(adminProfile.role)) {
-      role = adminProfile.role;
+    if (adminProfile) {
+      if (isValidRole(adminProfile.role)) role = adminProfile.role;
+      if (adminProfile.is_active === false) isActive = false;
     }
-  } else if (isValidRole(data.user.user_metadata?.role)) {
-    role = data.user.user_metadata.role;
+  } else {
+    const metaRole = data.user.user_metadata?.role;
+    if (metaRole === "agent" || metaRole === "vendor" || metaRole === "buyer") {
+      role = metaRole;
+    }
+  }
+
+  if (!isActive) {
+    await supabase.auth.signOut();
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "ACCOUNT_SUSPENDED",
+        message:
+          "Your account has been suspended by an administrator. Contact UtpadonIndex operations for assistance.",
+      },
+      { status: 403 }
+    );
   }
 
   return NextResponse.json({

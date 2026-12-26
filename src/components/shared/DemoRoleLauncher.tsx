@@ -31,9 +31,9 @@ const PORTALS: Array<{
   },
   {
     role: "admin",
-    title: "Admin Audit Desk",
-    subtitle: "OCR Diff & Payouts",
-    dest: "/admin/audits",
+    title: "Super Admin Console",
+    subtitle: "Overview, RBAC & Payouts",
+    dest: "/admin",
     icon: ClipboardCheck,
     style: "bg-white text-slate-900 hover:bg-slate-50 border-slate-300",
   },

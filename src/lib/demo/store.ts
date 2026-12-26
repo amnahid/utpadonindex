@@ -1,10 +1,15 @@
 import {
+  DEFAULT_SEED_ROLES,
+  SUPER_ADMIN_SLUG,
+} from "@/lib/rbac";
+import {
   CERTIFICATIONS,
   DEMO_ACCOUNTS,
   ENTITY_CLASSIFICATIONS,
   INDUSTRIAL_CLUSTERS,
   SECTORS,
   VENDOR_NEEDS,
+  type AdminAuditLog,
   type AgentPayout,
   type ContactPurpose,
   type ContactUnlockRecord,
@@ -16,9 +21,12 @@ import {
   type FactoryWithContacts,
   type InspectionRequest,
   type MaskedFactoryContact,
+  type PlatformSettings,
   type Profile,
+  type RbacRole,
   type TaxonomyCategory,
   type TaxonomyOption,
+  type UserRbacAssignment,
   type VerificationStatus,
   type WhatsAppRefreshLog,
 } from "@/types/domain";
@@ -47,6 +55,10 @@ export interface DemoStoreState {
   whatsappLogs: WhatsAppRefreshLog[];
   inspections: InspectionRequest[];
   taxonomyOptions: TaxonomyOption[];
+  rbacRoles: RbacRole[];
+  userRoleAssignments: UserRbacAssignment[];
+  platformSettings: PlatformSettings;
+  adminAuditLogs: AdminAuditLog[];
 }
 
 function daysAgoIso(days: number): string {
@@ -65,6 +77,37 @@ function createInitialStore(): DemoStoreState {
     { ...DEMO_ACCOUNTS.admin, role: "admin", is_active: true, created_at: daysAgoIso(120) },
     { ...DEMO_ACCOUNTS.vendor, role: "vendor", is_active: true, created_at: daysAgoIso(45) },
     { ...DEMO_ACCOUNTS.buyer, role: "buyer", is_active: true, created_at: daysAgoIso(30) },
+    {
+      id: "11111111-1111-4111-8111-111111111105",
+      email: "ops@utpadonindex.com",
+      full_name: "Rafiq Ahmed",
+      company_name: "UtpadonIndex Operations",
+      phone: "+8801711000002",
+      role: "admin",
+      is_active: true,
+      created_at: daysAgoIso(80),
+    },
+    {
+      id: "11111111-1111-4111-8111-111111111106",
+      email: "auditor@utpadonindex.com",
+      full_name: "Sadia Islam",
+      company_name: "UtpadonIndex Audit Desk",
+      phone: "+8801711000003",
+      role: "admin",
+      is_active: true,
+      created_at: daysAgoIso(60),
+    },
+    {
+      id: "11111111-1111-4111-8111-111111111107",
+      email: "kamrul.agent@utpadonindex.com",
+      full_name: "Kamrul Hasan",
+      company_name: "UtpadonIndex Field Ops (Chattogram)",
+      phone: "+8801711223399",
+      agent_code: "UIX-AGT-09",
+      role: "agent",
+      is_active: true,
+      created_at: daysAgoIso(55),
+    },
   ];
 
   const seedFactories: Array<{
@@ -797,18 +840,44 @@ function createInitialStore(): DemoStoreState {
 
   const inspections: InspectionRequest[] = [
     {
+      id: "insp-demo-2",
+      buyer_id: DEMO_ACCOUNTS.buyer.id,
+      buyer_name: DEMO_ACCOUNTS.buyer.full_name,
+      buyer_company: DEMO_ACCOUNTS.buyer.company_name,
+      factory_id: "fac-00001",
+      factory_code: "UIX-00001",
+      factory_name: "Apex Knit Composite Ltd.",
+      industrial_cluster: "Gazipur (Konabari / Sreepur)",
+      assigned_agent_id: null,
+      assigned_agent_name: null,
+      assigned_agent_code: null,
+      amount_usd: 199,
+      payment_reference: "txn_insp_demo_002",
+      preferred_window: "Next 48 Hours (2:00 PM - 6:00 PM BST)",
+      checklist_notes:
+        "Inspect organic cotton knitting floor, verify GOTS certificate validity, confirm 1,500 pcs MOQ lead time.",
+      status: "requested",
+      report_url: null,
+      created_at: new Date(Date.now() - 38 * 3600 * 1000).toISOString(),
+      updated_at: new Date(Date.now() - 38 * 3600 * 1000).toISOString(),
+    },
+    {
       id: "insp-demo-1",
       buyer_id: DEMO_ACCOUNTS.buyer.id,
       buyer_name: DEMO_ACCOUNTS.buyer.full_name,
+      buyer_company: DEMO_ACCOUNTS.buyer.company_name,
       factory_id: "fac-00004",
       factory_code: "UIX-00004",
       factory_name: "Bengal Craft Tannery & Footwear",
       industrial_cluster: "Hemayetpur Tannery Estate",
       assigned_agent_id: DEMO_ACCOUNTS.agent.id,
+      assigned_agent_name: DEMO_ACCOUNTS.agent.full_name,
+      assigned_agent_code: DEMO_ACCOUNTS.agent.agent_code ?? null,
       amount_usd: 199,
       payment_reference: "txn_insp_demo_001",
       preferred_window: "Next 48 Hours (10:00 AM - 2:00 PM BST)",
-      checklist_notes: "Verify LWG Gold certificate expiry, show DESMA line running, confirm 500-pair leather boot lead time.",
+      checklist_notes:
+        "Verify LWG Gold certificate expiry, show DESMA line running, confirm 500-pair leather boot lead time.",
       status: "assigned",
       report_url: null,
       created_at: daysAgoIso(1),
@@ -879,6 +948,109 @@ function createInitialStore(): DemoStoreState {
     }
   );
 
+  const rbacRoles: RbacRole[] = DEFAULT_SEED_ROLES.map((r) => ({
+    ...r,
+    permissions: [...r.permissions],
+    created_at: daysAgoIso(120),
+    updated_at: daysAgoIso(120),
+  }));
+
+  const superAdminRole = rbacRoles.find((r) => r.slug === SUPER_ADMIN_SLUG)!;
+  const opsManagerRole = rbacRoles.find((r) => r.slug === "ops_manager")!;
+  const auditorRole = rbacRoles.find((r) => r.slug === "factory_auditor")!;
+
+  const userRoleAssignments: UserRbacAssignment[] = [
+    {
+      user_id: DEMO_ACCOUNTS.admin.id,
+      role_id: superAdminRole.id,
+      assigned_by: DEMO_ACCOUNTS.admin.id,
+      assigned_at: daysAgoIso(120),
+    },
+    {
+      user_id: "11111111-1111-4111-8111-111111111105",
+      role_id: opsManagerRole.id,
+      assigned_by: DEMO_ACCOUNTS.admin.id,
+      assigned_at: daysAgoIso(80),
+    },
+    {
+      user_id: "11111111-1111-4111-8111-111111111106",
+      role_id: auditorRole.id,
+      assigned_by: DEMO_ACCOUNTS.admin.id,
+      assigned_at: daysAgoIso(60),
+    },
+  ];
+
+  const platformSettings: PlatformSettings = {
+    agent_payout_bdt: AGENT_PAYOUT_PER_VISIT_BDT,
+    vendor_spam_cap_30d: VENDOR_SPAM_CAP_30D,
+    max_gps_accuracy_m: 150,
+    duplicate_radius_m: 50,
+    phone_audit_sample_pct: 10,
+    whatsapp_refresh_days: 60,
+    inspection_fee_usd: 199,
+    broker_risk_alert_threshold: 0.5,
+    updated_by: DEMO_ACCOUNTS.admin.id,
+    updated_at: daysAgoIso(15),
+  };
+
+  const adminAuditLogs: AdminAuditLog[] = [
+    {
+      id: "log-demo-1",
+      actor_id: DEMO_ACCOUNTS.admin.id,
+      actor_name: DEMO_ACCOUNTS.admin.full_name,
+      action: "role.assigned",
+      target_type: "user",
+      target_id: "11111111-1111-4111-8111-111111111106",
+      target_label: "Sadia Islam → Factory Auditor",
+      metadata: { role_slug: "factory_auditor" },
+      created_at: daysAgoIso(12),
+    },
+    {
+      id: "log-demo-2",
+      actor_id: DEMO_ACCOUNTS.admin.id,
+      actor_name: DEMO_ACCOUNTS.admin.full_name,
+      action: "factory.approved",
+      target_type: "factory",
+      target_id: "fac-00008",
+      target_label: "UIX-00008 • Comilla ActiveWear Knitwear",
+      metadata: { payout_bdt: 250 },
+      created_at: daysAgoIso(9),
+    },
+    {
+      id: "log-demo-3",
+      actor_id: "11111111-1111-4111-8111-111111111105",
+      actor_name: "Rafiq Ahmed",
+      action: "inspection.assigned",
+      target_type: "inspection",
+      target_id: "insp-demo-1",
+      target_label: "UIX-00004 → UIX-AGT-04",
+      metadata: { amount_usd: 199 },
+      created_at: daysAgoIso(1),
+    },
+    {
+      id: "log-demo-4",
+      actor_id: "11111111-1111-4111-8111-111111111106",
+      actor_name: "Sadia Islam",
+      action: "factory.flagged_broker",
+      target_type: "factory",
+      target_id: "fac-00012",
+      target_label: "UIX-00012 • Broker Risk Review",
+      metadata: { reason: "Trading office signboard detected" },
+      created_at: daysAgoIso(3),
+    },
+    {
+      id: "log-demo-5",
+      actor_id: DEMO_ACCOUNTS.admin.id,
+      actor_name: DEMO_ACCOUNTS.admin.full_name,
+      action: "settings.initialized",
+      target_type: "settings",
+      target_id: "platform_settings",
+      target_label: "Operational Guardrails v1.2",
+      metadata: { agent_payout_bdt: 250, vendor_spam_cap_30d: 8 },
+      created_at: daysAgoIso(15),
+    },
+  ];
+
   return {
     sequence: 12,
     profiles,
@@ -892,6 +1064,10 @@ function createInitialStore(): DemoStoreState {
     whatsappLogs,
     inspections,
     taxonomyOptions,
+    rbacRoles,
+    userRoleAssignments,
+    platformSettings,
+    adminAuditLogs,
   };
 }
 

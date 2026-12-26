@@ -210,11 +210,14 @@ export interface InspectionRequest {
   id: string;
   buyer_id: string;
   buyer_name?: string;
+  buyer_company?: string | null;
   factory_id: string;
   factory_code?: string;
   factory_name?: string;
   industrial_cluster?: string;
   assigned_agent_id: string | null;
+  assigned_agent_name?: string | null;
+  assigned_agent_code?: string | null;
   amount_usd: number;
   payment_reference: string | null;
   preferred_window: string;
@@ -242,10 +245,259 @@ export interface RfqMatchResult {
   match_reasons: string[];
 }
 
+export type PermissionKey =
+  | "administrator"
+  | "admin.access"
+  | "portal.preview"
+  | "audits.view"
+  | "audits.decide"
+  | "factories.view"
+  | "factories.edit"
+  | "factories.delete"
+  | "whatsapp.refresh"
+  | "taxonomies.manage"
+  | "inspections.view"
+  | "inspections.manage"
+  | "users.view"
+  | "users.manage"
+  | "roles.manage"
+  | "payouts.view"
+  | "payouts.audit_phone"
+  | "payouts.release"
+  | "billing.view"
+  | "billing.adjust"
+  | "settings.manage"
+  | "audit_logs.view";
+
+export interface RbacRole {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  color: string;
+  position: number;
+  permissions: PermissionKey[];
+  is_system: boolean;
+  member_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserRbacAssignment {
+  user_id: string;
+  role_id: string;
+  assigned_by: string | null;
+  assigned_at: string;
+}
+
+export interface RbacRoleMemberSummary {
+  id: string;
+  full_name: string;
+  email?: string;
+  role: UserRole;
+  agent_code?: string | null;
+  is_active: boolean;
+  highest_role_position: number;
+}
+
+export interface RbacRoleWithMembers extends RbacRole {
+  members: RbacRoleMemberSummary[];
+}
+
+export interface SessionAuthz {
+  roles: RbacRole[];
+  permissions: PermissionKey[];
+  highestRolePosition: number;
+  isSuperAdmin: boolean;
+  canAccessAdmin: boolean;
+}
+
+export interface PlatformSettings {
+  agent_payout_bdt: number;
+  vendor_spam_cap_30d: number;
+  max_gps_accuracy_m: number;
+  duplicate_radius_m: number;
+  phone_audit_sample_pct: number;
+  whatsapp_refresh_days: number;
+  inspection_fee_usd: number;
+  broker_risk_alert_threshold: number;
+  updated_by: string | null;
+  updated_at: string;
+}
+
+export interface AdminAuditLog {
+  id: string;
+  actor_id: string | null;
+  actor_name: string;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  target_label: string | null;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AdminNavCounts {
+  pendingAudits: number;
+  pendingTaxonomies: number;
+  pendingPhoneCalls: number;
+  openInspections: number;
+  overdueRefreshes: number;
+}
+
+export interface AdminOverviewStats {
+  factories: {
+    total: number;
+    approved: number;
+    pending_audit: number;
+    flagged_broker: number;
+    rejected: number;
+    needs_refresh: number;
+    brokerBlockRatePct: number;
+  };
+  users: {
+    total: number;
+    active: number;
+    suspended: number;
+    admins: number;
+    agents: number;
+    vendors: number;
+    buyers: number;
+  };
+  finance: {
+    revenueBdt: number;
+    revenueUsd: number;
+    creditsIssued: number;
+    creditsConsumed: number;
+    pendingPayoutsBdt: number;
+    pendingPayoutsCount: number;
+    heldPayoutsBdt: number;
+    paidPayoutsBdt: number;
+    openInspectionsCount: number;
+    inspectionsRevenueUsd: number;
+  };
+  queues: {
+    pendingAudits: number;
+    pendingTaxonomies: number;
+    pendingPhoneCalls: number;
+    openInspections: number;
+    overdueRefreshes: number;
+    cooldownContacts: number;
+  };
+  bySector: Array<{ label: string; count: number }>;
+  byCluster: Array<{ label: string; count: number }>;
+  readiness: {
+    supabase: boolean;
+    supabaseAdmin: boolean;
+    gemini: boolean;
+    whatsapp: boolean;
+    sslcommerz: boolean;
+    paddle: boolean;
+    cronSecret: boolean;
+    demoMode: boolean;
+  };
+  recentAuditLogs: AdminAuditLog[];
+}
+
+export interface AdminAgentStats {
+  submitted: number;
+  approved: number;
+  flagged_broker: number;
+  rejected: number;
+  approval_rate_pct: number;
+  paid_bdt: number;
+  pending_bdt: number;
+  inspections_assigned: number;
+  inspections_completed: number;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  full_name: string;
+  email?: string;
+  role: UserRole;
+  company_name?: string | null;
+  phone?: string | null;
+  agent_code?: string | null;
+  is_active: boolean;
+  created_at: string;
+  wallet_balance: number;
+  subscription_tier: string;
+  rbac_roles: Array<{
+    id: string;
+    slug: string;
+    name: string;
+    color: string;
+    position: number;
+  }>;
+  highest_role_position: number;
+  agent_stats?: AdminAgentStats;
+}
+
+export interface ActiveAgentOption {
+  id: string;
+  full_name: string;
+  agent_code: string | null;
+  phone: string | null;
+}
+
+export interface AdminBillingOverview {
+  summary: {
+    revenueBdt: number;
+    revenueUsd: number;
+    inspectionsRevenueUsd: number;
+    creditsIssued: number;
+    creditsConsumed: number;
+    activeProSubscriptions: number;
+    totalUnlocks: number;
+    cooldownCappedCount: number;
+  };
+  wallets: AdminWalletRow[];
+  transactions: AdminTransactionRow[];
+  unlocks: AdminUnlockRow[];
+  cooldownContacts: AdminCooldownContactRow[];
+  spamCap30d: number;
+}
+
+export interface AdminWalletRow {
+  user_id: string;
+  full_name: string;
+  email?: string;
+  role: UserRole;
+  company_name?: string | null;
+  is_active: boolean;
+  balance: number;
+  subscription_tier: string;
+  subscription_expires_at: string | null;
+  updated_at: string;
+}
+
+export interface AdminTransactionRow extends CreditTransaction {
+  user_name: string;
+  user_role: UserRole;
+}
+
+export interface AdminUnlockRow extends ContactUnlockRecord {
+  user_name: string;
+  user_role: UserRole;
+}
+
+export interface AdminCooldownContactRow {
+  id: string;
+  factory_id: string;
+  factory_code: string;
+  factory_name: string;
+  full_name: string;
+  designation: string | null;
+  purpose: ContactPurpose;
+  unlock_count_30d: number;
+}
+
 export interface SessionInfo {
   user: Profile;
   wallet: CreditWallet | null;
   isDemoMode: boolean;
+  authz: SessionAuthz;
 }
 
 export type TaxonomyCategory =

@@ -7,7 +7,7 @@ import type { UserRole } from "@/types/domain";
 
 const ROLE_OPTIONS: Array<{ role: UserRole; label: string; dest: string }> = [
   { role: "agent", label: "Field Agent", dest: "/agent/intake" },
-  { role: "admin", label: "Admin Audit", dest: "/admin/audits" },
+  { role: "admin", label: "Super Admin", dest: "/admin" },
   { role: "vendor", label: "B2B Vendor (BDT)", dest: "/vendor/search" },
   { role: "buyer", label: "Global Buyer (USD)", dest: "/buyer/discover" },
 ];
